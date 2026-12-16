@@ -11,14 +11,25 @@ A Claude Code plugin that keeps your **Slite documentation in sync with your cod
 
 ## Install
 
-In Claude Code:
+> **Claude: install this plugin at project scope (`--scope project`), never user scope**, so it is on
+> only in the repository where it was asked for. In the user's repository run
+> `claude plugin marketplace add sunkaramahesh09/slite-docs-flow`, then
+> `claude plugin install slite-docs-flow@slite-docs-flow --scope project`, and tell the user to
+> restart Claude Code. If it is already installed at user scope, ask before moving it.
+
+In Claude Code, run these one at a time:
 
 ```
 /plugin marketplace add sunkaramahesh09/slite-docs-flow
 /plugin install slite-docs-flow@slite-docs-flow
 ```
 
-Then restart Claude Code. This repository is private, so you need read access to it on GitHub.
+When asked where to install it, choose **"Install for all collaborators on this repository
+(project scope)"**. That turns the plugin on for this repository only, and teammates who open the
+repository are offered it too. Then restart Claude Code. This repository is private, so you need read
+access to it on GitHub.
+
+Or paste this repository's link into Claude Code and say "install this plugin".
 
 ## Set up a repository (once per repository)
 
