@@ -110,6 +110,7 @@ def normalise(text):
             line = re.sub(r"\s*\|\s*", "|", line.strip())
             line = re.sub(r"-{2,}", "--", line) if re.fullmatch(r"[|:\-]+", line) else line
         line = re.sub(r"^(\s*)[*+]\s", r"\1- ", line)
+        line = re.sub(r"^(\s*)\d+[.)]\s", r"\g<1>1. ", line)  # Slite saves 1. 2. 3. as 1. 1. 1.
         line = re.sub(r"[*_`\\]", "", line)
         line = " ".join(line.split())
         if line:
@@ -184,13 +185,13 @@ def children(parent):
 
 
 def create_page(page_id, after, head_map):
-    """Create a new page from its map entry. Returns the real ID, or None (already reported)."""
+    """Create a new page from its map entry. Returns (real ID or None, saved correctly)."""
     entry = next((p for p in head_map.get("pages", []) if p.get("id") == page_id), None)
     parent = (entry or {}).get("parent") or (head_map.get("channel") or {}).get("id")
     if not entry or not entry.get("title") or not parent:
         report("- `{}`: **not created**: it needs a title and a parent (or the map's channel) in "
                "the knowledge map.".format(page_id))
-        return None
+        return None, False
     title = entry["title"]
     # A rerun of this job must not create the page twice: reuse a page with the same title.
     same = [n for n in children(parent) if n.get("title", "").strip() == title.strip()]
@@ -199,7 +200,7 @@ def create_page(page_id, after, head_map):
         if normalise(fetch(real)) not in ("", normalise(after)):
             report("- `{}`: **not created**: a different page called \"{}\" already exists ({}). "
                    "Rename one of them.".format(page_id, title, real))
-            return None
+            return None, False
         call("PUT", real, {"markdown": after})
     else:
         status, note = api("POST", "/notes", {"title": title, "parentNoteId": check_id(parent),
@@ -207,12 +208,13 @@ def create_page(page_id, after, head_map):
         real = note.get("id") if status in (200, 201) else None
         if not real:
             report("- `{}`: **failed** to create \"{}\" (HTTP {}).".format(page_id, title, status))
-            return None
+            return None, False
     if normalise(fetch(real)) != normalise(after):
-        report("- `{}`: created as `{}` but its text did not save correctly.".format(page_id, real))
-        return None
+        report("- `{}`: created as `{}` but its text did not save correctly. Check the page in "
+               "Slite; its ID is still recorded.".format(page_id, real))
+        return real, False
     report("- `{}`: **created** \"{}\" in Slite as `{}`.".format(page_id, title, real))
-    return real
+    return real, True
 
 
 def cmd_publish(base, head):
@@ -228,10 +230,10 @@ def cmd_publish(base, head):
             report("- `{}`: file removed; Slite page left as it is.".format(page_id))
             continue
         if is_new(page_id):
-            real = create_page(page_id, after, head_map)
+            real, ok = create_page(page_id, after, head_map)
             if real:
                 created[page_id] = real
-            else:
+            if not ok:
                 failed += 1
             continue
         live = fetch(page_id)
