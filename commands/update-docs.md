@@ -21,13 +21,20 @@ is not set up in this repository: say so and suggest `/setup-slite-docs`.
    - If no code changed (only files under `docs/slite/`, or nothing at all), say so and stop.
 2. Pick the pages: in `docs/slite/knowledge-map.json`, every page whose `paths` match a changed file
    (a path ending in `/` covers everything under it). If changed files match no page, add them to the
-   best page's `paths`. If they need a **new page**, the flow does not create pages: propose a title
-   (and what it covers, which paths), and ask the developer to create an empty page with that title in
-   the channel in the knowledge map (`channel`). Then find it with
-   `python3 .github/scripts/slite_docs.py tree <channel id>` (match the title; ask for the page link
-   only if it cannot be found), confirm it with the developer, `pull` it, and add it to the knowledge
-   map with its ID. Write its content in step 4 like any other page.
-3. Check the copies are current: `python3 .github/scripts/slite_docs.py check <page ids>`.
+   best page's `paths`. If they need a **new page**, propose it in the chat: its title, what it
+   covers, which paths, and where it goes (the map's `channel`, or under another page). Create
+   nothing in Slite. Only once the developer confirms it:
+   - add a map entry `{"id": "new-<short-name>", "title", "about", "paths"}` (the ID uses lowercase
+     letters, digits and hyphens, for example `new-calculator-history`; add `"parent": "<page id>"`
+     only if it goes under a page rather than straight in the channel);
+   - write the whole page in `docs/slite/pages/new-<short-name>.md` in step 4.
+   Merging the pull request creates the page in Slite, and GitHub Actions then commits its real ID.
+   **Leftover new pages:** if the map on `origin/main` still has a `new-...` entry whose page already
+   exists in Slite (GitHub could not commit the ID), find it with
+   `python3 .github/scripts/slite_docs.py tree <channel id>` by its title, rename the file to
+   `<real id>.md` and put the real ID in the map, and say so.
+3. Check the copies are current: `python3 .github/scripts/slite_docs.py check <page ids>` (new pages
+   are skipped: they are not in Slite yet).
    If any page changed in Slite, run `pull` for those pages and tell the developer.
 4. Edit `docs/slite/pages/<id>.md` only where the code change makes the text wrong or incomplete.
    Keep the page's style and structure; no new sections unless needed; never rewrite untouched parts.

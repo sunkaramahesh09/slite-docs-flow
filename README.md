@@ -68,9 +68,10 @@ templates/                       files /setup-slite-docs copies into each reposi
 - The reminder does nothing in a repository without `docs/slite/knowledge-map.json`, so it never
   bothers other projects.
 - It asks only once for a set of changes, and again only if more code changes.
-- The plugin never writes to Slite from your computer and never creates Slite pages. Pages are
-  written only when a reviewed pull request is merged; new pages are created empty in Slite by a
-  person.
+- The plugin never writes to Slite from your computer. Pages are written only when a reviewed pull
+  request is merged. New pages work the same way: Claude proposes them in the chat, you confirm, and
+  merging the pull request creates them in Slite. GitHub Actions then records their real IDs in the
+  repository.
 - Never commit `.env` or paste the Slite key into the chat.
 
 The reminder idea comes from the blog post "Keeping Docs Current Without Asking" (Bytes of Purpose).

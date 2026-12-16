@@ -1,5 +1,5 @@
 {
-  "note": "Which Slite page documents which code. A path ending in / covers everything under it. 'channel' is where the project's pages live (new pages are created there by hand). /setup-slite-docs fills this in; keep it updated when code moves or new areas appear.",
+  "note": "Which Slite page documents which code. A path ending in / covers everything under it. 'channel' is where the project's pages live. A page not yet in Slite has an ID starting with 'new-'; merging creates it (under 'parent' if given, else the channel). /setup-slite-docs fills this in; keep it updated when code moves or new areas appear.",
   "channel": {
     "id": null,
     "title": null

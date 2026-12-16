@@ -12,10 +12,13 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
                               per page), or with --body, replace that section in FILE. No Slite access needed.
   channels                    List the workspace's channels (id, number of pages, title). Read-only.
   tree ID                     List every page under a channel or page: id, last edited, title. Read-only.
-                              Used to find pages a developer has just created, by title.
+  record-ids FILE             After publish: rename docs/slite/pages/new-<name>.md to <real id>.md and put
+                              the real IDs in the knowledge map, from the FILE publish wrote.
 
-The flow never creates pages: a developer creates an empty page in Slite, and the flow fills it in
-through a reviewed pull request.
+New pages: a page that does not exist in Slite yet has a knowledge-map entry and a file whose ID starts
+with "new-" (for example docs/slite/pages/new-calculator-logic.md). Nothing is created until the pull
+request is merged: publish then creates the page under its "parent" (default: the map's channel) with
+its title and text, and the workflow records the real ID with record-ids.
 """
 
 import argparse
@@ -68,6 +71,10 @@ def api(method, path, body=None):
         return int(code), json.loads(text or "{}", strict=False)
     except ValueError:
         return int(code) if code.isdigit() else 0, {}
+
+
+def is_new(page_id):
+    return page_id.startswith("new-")
 
 
 def check_id(page_id):
@@ -136,6 +143,9 @@ def cmd_pull(ids):
 def cmd_check(ids):
     stale = []
     for page_id in ids:
+        if is_new(page_id):
+            print("{}: new page, not in Slite until the pull request is merged.".format(page_id))
+            continue
         local = open(path_for(page_id), encoding="utf-8").read() if os.path.exists(path_for(page_id)) else ""
         if normalise(fetch(page_id)) != normalise(local):
             stale.append(page_id)
@@ -159,14 +169,70 @@ def load_map():
     return json.load(open(MAP, encoding="utf-8")) if os.path.exists(MAP) else {"pages": []}
 
 
+def children(parent):
+    """Direct child pages of a channel or page: [{id, title}]."""
+    notes, cursor = [], None
+    while True:
+        status, data = api("GET", "/notes/" + check_id(parent) + "/children"
+                           + ("?cursor=" + cursor if cursor else ""))
+        if status != 200:
+            raise RuntimeError("could not list pages under {}: HTTP {}".format(parent, status))
+        notes += data.get("notes", [])
+        cursor = data.get("nextCursor")
+        if not data.get("hasNextPage") or not cursor:
+            return notes
+
+
+def create_page(page_id, after, head_map):
+    """Create a new page from its map entry. Returns the real ID, or None (already reported)."""
+    entry = next((p for p in head_map.get("pages", []) if p.get("id") == page_id), None)
+    parent = (entry or {}).get("parent") or (head_map.get("channel") or {}).get("id")
+    if not entry or not entry.get("title") or not parent:
+        report("- `{}`: **not created**: it needs a title and a parent (or the map's channel) in "
+               "the knowledge map.".format(page_id))
+        return None
+    title = entry["title"]
+    # A rerun of this job must not create the page twice: reuse a page with the same title.
+    same = [n for n in children(parent) if n.get("title", "").strip() == title.strip()]
+    if same:
+        real = same[0]["id"]
+        if normalise(fetch(real)) not in ("", normalise(after)):
+            report("- `{}`: **not created**: a different page called \"{}\" already exists ({}). "
+                   "Rename one of them.".format(page_id, title, real))
+            return None
+        call("PUT", real, {"markdown": after})
+    else:
+        status, note = api("POST", "/notes", {"title": title, "parentNoteId": check_id(parent),
+                                              "markdown": after})
+        real = note.get("id") if status in (200, 201) else None
+        if not real:
+            report("- `{}`: **failed** to create \"{}\" (HTTP {}).".format(page_id, title, status))
+            return None
+    if normalise(fetch(real)) != normalise(after):
+        report("- `{}`: created as `{}` but its text did not save correctly.".format(page_id, real))
+        return None
+    report("- `{}`: **created** \"{}\" in Slite as `{}`.".format(page_id, title, real))
+    return real
+
+
 def cmd_publish(base, head):
     changed = [p for p in changed_files(base, head) if is_page(p)]
     failed = 0
+    created = {}
+    head_map_text = git_show(head, MAP)
+    head_map = json.loads(head_map_text) if head_map_text else {"pages": []}
     for path in changed:
         page_id = os.path.basename(path)[:-3]
         before, after = git_show(base, path), git_show(head, path)
         if after is None:
             report("- `{}`: file removed; Slite page left as it is.".format(page_id))
+            continue
+        if is_new(page_id):
+            real = create_page(page_id, after, head_map)
+            if real:
+                created[page_id] = real
+            else:
+                failed += 1
             continue
         live = fetch(page_id)
         if normalise(live) == normalise(after):
@@ -185,7 +251,32 @@ def cmd_publish(base, head):
         report("- `{}`: published.".format(page_id))
     if not changed:
         report("No page changes to publish.")
+    out = os.environ.get("SLITE_NEW_PAGES_OUT")
+    if out and created:
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(created, f)
     return 1 if failed else 0
+
+
+def cmd_record_ids(file):
+    """Rename new-<name>.md files to their real Slite IDs and update the knowledge map."""
+    created = json.load(open(file, encoding="utf-8"))
+    kmap = load_map()
+    for placeholder, real in created.items():
+        check_id(real)
+        old, new = path_for(placeholder), path_for(real)
+        if os.path.exists(old):
+            subprocess.run(["git", "mv", "-f", old, new], check=True)
+        for entry in kmap.get("pages", []):
+            if entry.get("id") == placeholder:
+                entry["id"] = real
+                entry.pop("parent", None)
+        print("{} -> {}".format(placeholder, real))
+    with open(MAP, "w", encoding="utf-8") as f:
+        json.dump(kmap, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    subprocess.run(["git", "add", MAP], check=True)
+    return 0
 
 
 def cmd_channels():
@@ -236,6 +327,7 @@ def section(base, head):
     base = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True,
                           check=True).stdout.strip()
     titles = {p["id"]: p["title"] for p in load_map()["pages"] if p.get("id")}
+    titles.update({i: t + " (new page, created on merge)" for i, t in titles.items() if is_new(i)})
     changed = [p for p in changed_files(base, head) if is_page(p)]
     out = [START, "_This section is regenerated automatically from the page files whenever the pull request "
            "changes. Red lines are the current text in Slite; green lines are what merging writes._", ""]
@@ -281,6 +373,7 @@ def main():
     d.add_argument("--body")
     sub.add_parser("channels")
     sub.add_parser("tree").add_argument("id")
+    sub.add_parser("record-ids").add_argument("file")
     args = ap.parse_args()
     if args.cmd == "describe":
         return cmd_describe(args.base, args.head, args.body)
@@ -292,6 +385,8 @@ def main():
         return cmd_channels()
     if args.cmd == "tree":
         return cmd_tree(args.id)
+    if args.cmd == "record-ids":
+        return cmd_record_ids(args.file)
     return cmd_publish(args.base, args.head)
 
 

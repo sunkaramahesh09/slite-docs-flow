@@ -2,7 +2,8 @@ name: Slite docs
 
 # A pull request that changes docs/slite/pages/ carries its Slite documentation update with it.
 # Merging it is the approval: the new text is written to Slite directly. A page edited in Slite
-# since the change was prepared is skipped instead of overwritten.
+# since the change was prepared is skipped instead of overwritten. New pages (files named
+# new-<name>.md) are created in Slite, and their real IDs are then committed back to main.
 on:
   pull_request:
     types: [closed]
@@ -10,7 +11,11 @@ on:
     paths: ["docs/slite/pages/**"]
 
 permissions:
-  contents: read
+  contents: write   # only to commit the real IDs of newly created pages
+
+concurrency:
+  group: slite-docs
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -23,9 +28,26 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 2
-          persist-credentials: false
 
       - name: Write the approved pages to Slite
         env:
           SLITE_API_KEY: ${{ secrets.SLITE_API_KEY }}
+          SLITE_NEW_PAGES_OUT: ${{ runner.temp }}/new-pages.json
         run: python3 .github/scripts/slite_docs.py publish --base HEAD^1 --head HEAD
+
+      - name: Record the IDs of new pages
+        if: always()
+        env:
+          NEW_PAGES: ${{ runner.temp }}/new-pages.json
+        run: |
+          [ -s "$NEW_PAGES" ] || { echo "No new pages."; exit 0; }
+          git fetch origin main
+          git checkout -B main origin/main
+          python3 .github/scripts/slite_docs.py record-ids "$NEW_PAGES"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: record Slite IDs of new pages"
+          if ! git push origin main; then
+            echo "::warning::Could not push to main (is it protected?). The pages were created in Slite; the next /update-docs run records their IDs."
+            cat "$NEW_PAGES" >> "$GITHUB_STEP_SUMMARY"
+          fi

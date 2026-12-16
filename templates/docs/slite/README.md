@@ -16,5 +16,6 @@ never replaces your repository's own `README.md`.
 
 Never commit `.env`. The Slite key goes there locally and in a GitHub secret for the workflow.
 
-The flow never creates Slite pages. When a new page is needed, a developer creates it empty in
-Slite with the title Claude suggests; Claude finds it and fills it in through a reviewed pull request.
+New pages: Claude proposes them in the chat; once you confirm, they are written in the pull request
+as docs/slite/pages/new-<name>.md, and merging creates them in Slite. GitHub Actions then renames the
+file to the real page ID. The only thing created by hand is the channel itself.
