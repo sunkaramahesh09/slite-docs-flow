@@ -1,0 +1,31 @@
+name: Slite docs
+
+# A pull request that changes docs/slite/pages/ carries its Slite documentation update with it.
+# Merging it is the approval: the new text is written to Slite directly. A page edited in Slite
+# since the change was prepared is skipped instead of overwritten.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+    paths: ["docs/slite/pages/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish to Slite
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Write the approved pages to Slite
+        env:
+          SLITE_API_KEY: ${{ secrets.SLITE_API_KEY }}
+        run: python3 .github/scripts/slite_docs.py publish --base HEAD^1 --head HEAD

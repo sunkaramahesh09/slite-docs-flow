@@ -1,0 +1,11 @@
+{
+  "name": "slite-docs-flow",
+  "owner": { "name": "Mahesh" },
+  "plugins": [
+    {
+      "name": "slite-docs-flow",
+      "source": "./",
+      "description": "Keep Slite documentation in sync with code, with a preview, the reason for each change, and an automatic reminder."
+    }
+  ]
+}

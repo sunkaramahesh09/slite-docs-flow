@@ -1,0 +1,38 @@
+name: Slite docs description
+
+# Keeps the "Slite documentation changes" section of a pull request description in step with the
+# page files, including edits made on GitHub during review. Reads the repository only, not Slite.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths: ["docs/slite/pages/**"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: slite-docs-describe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  describe:
+    name: Update Slite changes in description
+    # Forks get a read-only token
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Regenerate the section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body' > "${RUNNER_TEMP}/body.md"
+          python3 .github/scripts/slite_docs.py describe --base HEAD^1 --head HEAD --body "${RUNNER_TEMP}/body.md"
+          gh pr edit "${PR}" --repo "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/body.md"

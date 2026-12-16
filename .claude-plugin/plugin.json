@@ -1,0 +1,7 @@
+{
+  "name": "slite-docs-flow",
+  "version": "1.0.0",
+  "description": "Keeps Slite documentation in sync with code: /update-docs previews page edits in the chat, records why the change was made, and publishes to Slite on merge. A Stop hook reminds you when code changed but its page did not.",
+  "author": { "name": "Mahesh" },
+  "keywords": ["slite", "documentation", "docs", "hooks"]
+}
