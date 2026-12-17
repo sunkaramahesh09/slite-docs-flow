@@ -93,7 +93,7 @@ def api(method, path, body=None):
         cmd += ["-H", "Content-Type: application/json", "--data-binary", "@" + body_file]
     try:
         result = subprocess.run(cmd + [API + path], input="Authorization: Bearer " + key() + "\n",
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, encoding="utf-8")
     finally:
         if body_file:
             os.unlink(body_file)
@@ -119,15 +119,24 @@ def call(method, page_id, body=None):
     return api(method, "/notes/" + page_id + ("?format=md" if method == "GET" else ""), body)
 
 
+# Slite adds a new download token to every image and file link each time a page is read. It is not part of
+# the page: strip it, so a page with a picture does not look edited, and no token ends up in the repository.
+TOKEN_RE = re.compile(r"([?&])apiToken=[^&\s)\]\"'<>]*&?")
+
+
+def strip_tokens(text):
+    return TOKEN_RE.sub(lambda m: m.group(1) if m.group(0).endswith("&") else "", text or "") if text else text
+
+
 def fetch(page_id):
     status, note = call("GET", page_id)
     if status != 200:
         raise RuntimeError("could not read page {}: HTTP {}".format(page_id, status))
-    return note.get("content", "")
+    return strip_tokens(note.get("content", ""))
 
 
 def path_for(page_id):
-    return os.path.join(PAGES, page_id + ".md")
+    return PAGES + "/" + page_id + ".md"  # a git path: "/" on every OS (git show rejects "\\")
 
 
 def normalise(text):
@@ -135,7 +144,7 @@ def normalise(text):
     code fence labels (Slite saves a code block with no language as ```raw) and table padding
     (Slite saves `| a | b |` as `|a|b|` and `|---|` as `|--|`)."""
     lines = []
-    for line in text.replace("\r", "").split("\n"):
+    for line in strip_tokens(text).replace("\r", "").split("\n"):
         line = re.sub(r"^(\s*)(`{3,}|~{3,})[\w+#.-]*\s*$", r"\1\2", line)
         if line.strip().startswith("|"):
             line = re.sub(r"\s*\|\s*", "|", line.strip())
