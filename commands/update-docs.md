@@ -1,6 +1,6 @@
 ---
 description: Prepare the Slite documentation update for the current work and review it in chat
-argument-hint: "[PR number, only if a pull request already exists]"
+argument-hint: "[PR number, or a page to finish; usually nothing]"
 ---
 
 Prepare the Slite documentation update for the developer's current work. The developer reviews the
@@ -12,15 +12,38 @@ The default branch is `main`, unless `docs/slite/knowledge-map.json` has a `"bra
 `origin/main` below as `origin/<that branch>`. If `docs/slite/knowledge-map.json` does not exist, the flow
 is not set up in this repository: say so and suggest `/setup-slite-docs`.
 
+It is safe to run this command many times on one branch: earlier page edits are kept. Below, `slite_docs.py`
+means `python3 .github/scripts/slite_docs.py`.
+
+0. Check this computer and what is already in progress.
+   - Run `slite_docs.py --version` and compare it with `VERSION` in
+     `${CLAUDE_PLUGIN_ROOT}/templates/.github/scripts/slite_docs.py`. If the repository's script is older
+     (or does not know `--version`), say that the repository's copy must be updated first, and ask. On
+     yes, copy the script and the two `.github/workflows/slite-docs*.yml` files from the plugin's
+     templates, keeping the branch name this repository uses in `branches:`. Commit them separately as
+     `chore: update slite-docs-flow files`. Never continue with an older script: it can lose edits.
+   - If something is missing, say in simple words what and how to get it, then stop: Python 3 (`python3`),
+     the Slite key in `.env` (from the Slite admin or a teammate, shared privately, never in this chat),
+     or access to GitHub (`gh auth login`).
+   - Run `slite_docs.py progress`. If pages are `left`, an earlier update was interrupted: say which pages
+     are done and which are left, read the current edits (`git diff` on `docs/slite/pages/`), and continue
+     with the pages that are left. Treat a half-edited page as left.
+
 1. Find the code change.
    - No argument: `git fetch origin`, then compare the working tree with where this branch left
      `origin/main`: `git diff $(git merge-base HEAD origin/main)` and `git status --short` (committed,
      uncommitted and new files). Using the merge-base keeps other people's newer work on `main` out of
      this change.
    - With a PR number ($ARGUMENTS): `gh pr checkout $ARGUMENTS`, `git pull`, and `gh pr diff $ARGUMENTS`.
-   - If no code changed (only files under `docs/slite/`, or nothing at all), say so and stop.
+   - If no code changed (only files under `docs/slite/`, or nothing at all): continue only if there is docs
+     work to do, that is a page that was skipped when an earlier pull request was merged, pages left from
+     an interrupted update, or a docs-only change the developer asked for. Otherwise say so and stop.
+   - **A page that was skipped on merge**: its approved text is on `origin/main`, but Slite has a newer
+     version. Start a branch from `origin/main`, do step 3 for that page, and put both together.
 2. Pick the pages: in `docs/slite/knowledge-map.json`, every page whose `paths` match a changed file
-   (a path ending in `/` covers everything under it). If changed files match no page, add them to the
+   (a path ending in `/` covers everything under it). When the code moved or was renamed, correct the old `paths` too. Entries with
+   `"later": true` are planned pages that are not written yet: mention one only if this change is about its
+   area, and ask whether to write it now (then remove `"later"`). If changed files match no page, add them to the
    best page's `paths`. If they need a **new page**, propose it in the chat: its title, what it
    covers, which paths, and where it goes (the map's `channel`, or under another page). Create
    nothing in Slite. Only once the developer confirms it:
@@ -29,20 +52,43 @@ is not set up in this repository: say so and suggest `/setup-slite-docs`.
      only if it goes under a page rather than straight in the channel);
    - write the whole page in `docs/slite/pages/new-<short-name>.md` in step 4.
    Merging the pull request creates the page in Slite, and GitHub Actions then commits its real ID.
+   **Removed feature:** if all the code a page describes is gone, ask what to do with the page. If it
+   covers other things too, remove only the old part. If not, remove its map entry and page file, and tell
+   the developer to archive the page in Slite by hand after merging (this flow never deletes a page).
+   When the list of pages is clear, run `slite_docs.py progress start <page ids>`.
    **Leftover new pages:** if the map on `origin/main` still has a `new-...` entry whose page already
    exists in Slite (GitHub could not commit the ID), find it with
    `python3 .github/scripts/slite_docs.py tree <channel id>` by its title, rename the file to
    `<real id>.md` and put the real ID in the map, and say so.
-3. Check the copies are current: `python3 .github/scripts/slite_docs.py check <page ids>` (new pages
-   are skipped: they are not in Slite yet).
-   If any page changed in Slite, run `pull` for those pages and tell the developer.
+3. Check the copies are current: `slite_docs.py check <page ids>` (new pages are skipped: they are not in
+   Slite yet). Edits made on this branch are not a problem. Then, for what it reports:
+   - **Changed in Slite**: run `slite_docs.py pull <those ids>` and tell the developer what was edited there.
+     - If this branch had no edits on the page, it is downloaded. Look at the removed (`-`) lines it prints:
+       if one is an approved change that never reached Slite (see `git log -p` on the file), put it back.
+     - If this branch has edits, `pull` does not overwrite them. It saves Slite's version in a separate
+       file and shows the difference. Edit the page so it has **both**: what people changed in Slite and the
+       edits made here. If the two disagree, ask. Then run `slite_docs.py combined <id>`.
+       Never run `combined` before the page really has both: after it, merging replaces Slite's version.
+   - **Updated on the default branch**: another pull request changed the page. Bring `origin/main` into this
+     branch (commit first) and keep both changes, including both "Change history" lines, then check again.
+   Never overwrite a page file with Slite's text yourself.
 4. Edit `docs/slite/pages/<id>.md` only where the code change makes the text wrong or incomplete.
    Keep the page's style and structure; no new sections unless needed; never rewrite untouched parts.
-   If nothing is wrong, make no change and say so.
-5. **Show the changes in the chat**, like a Slite change request. For each page:
-   - its title and what changed and why (one or two lines),
-   - a ```` ```diff ```` block with the old lines as `- ` (red) and the new lines as `+ ` (green), from
-     `git diff -U0 -- docs/slite/pages/<id>.md` (working tree, so uncommitted edits are included).
+   If nothing is wrong, make no change and say so. Write new pages in the style of
+   `docs/slite/style-guide.md` if it exists, otherwise in the style of the project's other pages.
+   After each page run `slite_docs.py progress done <id>`, or `progress unchanged <id>` if it needed no
+   change. This is what lets an interrupted update continue, and stops needless reminders.
+5. **Show the changes in the chat**, like a Slite change request. This is required every time a page file is
+   edited, in the terminal and in the desktop app. A file name, or "I updated the page", is not enough:
+   the developer must see the text in your message. For each page:
+   - its title, its file as a path they can click (`docs/slite/pages/<id>.md`), and what changed and why
+     (one or two lines),
+   - **a changed page**: a ```` ```diff ```` block with the old lines as `- ` (red) and the new lines as
+     `+ ` (green), from `git diff -U0 $(git merge-base HEAD origin/main) -- docs/slite/pages/<id>.md`, so
+     committed and uncommitted edits are both included. Never shorten it. If some of the lines were edited
+     in Slite by someone else (step 3), say which.
+   - **a new page**: `git diff` shows nothing for a file git does not know yet, so mark it **New page** and
+     show its whole text in the chat.
    Also list pages checked and left unchanged. Then ask:
    "Do these documentation changes look right? Tell me anything to change, or confirm them."
 6. If the developer asks for changes, edit the page files, then show the **full review again**, as in
@@ -69,7 +115,7 @@ is not set up in this repository: say so and suggest `/setup-slite-docs`.
    Show the final work context back in one short block. Below it, show the **change history line**
    (next step) for each changed page, as a table of page and line, and ask the developer to confirm
    both together. If they change the work context, update the lines to match.
-   **Change history line.** Slite's API cannot add comments, so the work context goes on the page
+   **Change history line.** Skip this part if the map has `"changeHistory": false`. Slite's API cannot add comments, so the work context goes on the page
    itself. Once confirmed, add a line to the end of every page file edited in step 4, under a
    `## Change history` heading (create the heading at the very end of the page the first time; newest
    line first, directly under the heading; never edit older lines):
@@ -98,8 +144,11 @@ is not set up in this repository: say so and suggest `/setup-slite-docs`.
      confirmed them, after the last edit to the code or the pages (adding the change history line,
      confirmed in step 7, does not count as an edit here). If the code changed after the
      review, go back to step 1.
+   - **Nothing left**: `slite_docs.py progress` shows no page as `left`.
+   - **Still current**: run `git fetch origin` and step 3's `check` once more. If `origin/main` changed one of
+     the same page files since this branch started, bring it into the branch now and keep both changes.
    - **Work context confirmed**: step 7 is done, the developer confirmed the final block, and each
-     page edited in step 4 has its own change history line, covering only that page's part.
+     page edited in step 4 has its own change history line, covering only that page's part (unless turned off).
    If something is missing, do not raise the PR. Say in one line what is missing and do it now
    (show the doc changes, or ask what the change is for), then raise the PR once both are confirmed.
    Skip a check only if the developer explicitly says to skip it, and note the skip in the PR.
@@ -120,4 +169,5 @@ is not set up in this repository: say so and suggest `/setup-slite-docs`.
    - Add the red/green before/after: save the body to a file, run
      `python3 .github/scripts/slite_docs.py describe --base origin/main --body <file>`, and set the
      description from that file. (The "Slite docs description" workflow keeps that part up to date.)
-   - Reply with the pull request link. Never merge it; the reviewer merges.
+   - Reply with the pull request link. Never merge it; the reviewer merges. Say that if a page cannot be
+     published after merging, GitHub writes a comment on the pull request.

@@ -1,21 +1,22 @@
-# Slite docs flow: starter kit
+# Slite docs in this repository
 
-Copy everything in the kit folder into the root of your repository (keep the folder structure,
-including the hidden `.claude` and `.github` folders), then open Claude Code there and run
-`/setup-slite-docs`. See the PDF guide for the full steps. This readme lives in `docs/slite/` so it
-never replaces your repository's own `README.md`.
+These files keep the Slite documentation in sync with the code. They come from the slite-docs-flow plugin for
+Claude Code: `/setup-slite-docs` added them, `/update-docs` uses them.
 
-    .claude/commands/update-docs.md        the /update-docs command (daily use)
-    .claude/commands/setup-slite-docs.md   the /setup-slite-docs command (guided one-time setup)
-    .github/scripts/slite_docs.py          lists channels and pages, pulls, checks and publishes pages
-    .github/workflows/slite-docs.yml       on merge: writes the pages to Slite
-    .github/workflows/slite-docs-describe.yml   keeps the doc diffs in the PR description
-    docs/slite/README.md                   this file
-    docs/slite/knowledge-map.json          which page documents which code (filled by setup)
-    docs/slite/pages/                      local copies of the Slite pages (filled by setup)
+    .github/scripts/slite_docs.py               lists, pulls, checks and publishes pages
+    .github/workflows/slite-docs.yml            on merge: writes the pages to Slite
+    .github/workflows/slite-docs-describe.yml   keeps the doc changes in the pull request description
+    docs/slite/knowledge-map.json               which page documents which code
+    docs/slite/pages/                           local copies of the Slite pages
+    docs/slite/pulled/                          which Slite version each copy came from (do not edit)
+    docs/slite/style-guide.md                   how new pages are written (optional)
 
-Never commit `.env`. The Slite key goes there locally and in a GitHub secret for the workflow.
+In the knowledge map, a page can also have `"later": true` (planned, not written yet) and `"behind": "..."`
+(what is wrong and still has to be fixed).
 
-New pages: Claude proposes them in the chat; once you confirm, they are written in the pull request
-as docs/slite/pages/new-<name>.md, and merging creates them in Slite. GitHub Actions then renames the
-file to the real page ID. The only thing created by hand is the channel itself.
+**New teammate?** You need access to this repository and the plugin, Python 3, and the Slite key in your own
+`.env` file as `SLITE_API_KEY=...`. Ask for the key privately, and never commit `.env`.
+
+New pages: Claude proposes them in the chat; once you confirm, they are written in the pull request as
+`docs/slite/pages/new-<name>.md`, and merging creates them in Slite. GitHub Actions then renames the file to the
+real page ID. The only thing created by hand is the channel itself.

@@ -3,7 +3,8 @@ name: Slite docs
 # A pull request that changes docs/slite/pages/ carries its Slite documentation update with it.
 # Merging it is the approval: the new text is written to Slite directly. A page edited in Slite
 # since the change was prepared is skipped instead of overwritten. New pages (files named
-# new-<name>.md) are created in Slite, and their real IDs are then committed back to main.
+# new-<name>.md) are created in Slite, and their real IDs are then committed back to the branch.
+# If a page could not be published, the pull request gets a comment saying which one and why.
 on:
   pull_request:
     types: [closed]
@@ -11,11 +12,13 @@ on:
     paths: ["docs/slite/pages/**"]
 
 permissions:
-  contents: write   # only to commit the real IDs of newly created pages
+  contents: write        # only to commit the real IDs of newly created pages
+  pull-requests: write   # only to comment when a page was not published
 
 concurrency:
   group: slite-docs
   cancel-in-progress: false
+  queue: max   # publish every merged pull request, in order; by default GitHub drops all but the last waiting
 
 jobs:
   publish:
@@ -27,27 +30,56 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-          fetch-depth: 2
+          fetch-depth: 0   # a rebase merge can be several commits long
 
       - name: Write the approved pages to Slite
         env:
           SLITE_API_KEY: ${{ secrets.SLITE_API_KEY }}
           SLITE_NEW_PAGES_OUT: ${{ runner.temp }}/new-pages.json
-        run: python3 .github/scripts/slite_docs.py publish --base HEAD^1 --head HEAD
+          SLITE_ATTENTION_OUT: ${{ runner.temp }}/attention.md
+          PR: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --quiet origin "refs/pull/${PR}/head" || echo "Could not fetch the pull request's commits."
+          python3 .github/scripts/slite_docs.py publish --base auto --head HEAD --pr-head "${PR_HEAD}"
 
       - name: Record the IDs of new pages
         if: always()
         env:
           NEW_PAGES: ${{ runner.temp }}/new-pages.json
+          BRANCH: ${{ github.event.pull_request.base.ref }}
         run: |
           [ -s "$NEW_PAGES" ] || { echo "No new pages."; exit 0; }
-          git fetch origin main
-          git checkout -B main origin/main
+          git fetch origin "${BRANCH}"
+          git checkout -B "${BRANCH}" "origin/${BRANCH}"
           python3 .github/scripts/slite_docs.py record-ids "$NEW_PAGES"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "docs: record Slite IDs of new pages"
-          if ! git push origin main; then
-            echo "::warning::Could not push to main (is it protected?). The pages were created in Slite; the next /update-docs run records their IDs."
+          if ! git push origin "${BRANCH}"; then
+            echo "::warning::Could not push to ${BRANCH} (is it protected?). The pages were created in Slite; the next /update-docs run records their IDs."
             cat "$NEW_PAGES" >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Say on the pull request what was not published
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          ATTENTION: ${{ runner.temp }}/attention.md
+          FAILED: ${{ job.status == 'failure' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ "${FAILED}" = "true" ] || [ -s "${ATTENTION}" ] || { echo "Nothing to say."; exit 0; }
+          {
+            echo "**Slite docs**"
+            echo
+            if [ -s "${ATTENTION}" ]; then cat "${ATTENTION}"; else
+              echo "Slite was not updated. The approved pages are safe in this repository."
+            fi
+            if [ "${FAILED}" = "true" ]; then
+              echo
+              echo "If the Slite key expired or Slite was down, fix that and choose **Re-run jobs** in [this run](${RUN})."
+            fi
+          } > "${RUNNER_TEMP}/comment.md"
+          gh pr comment "${PR}" --repo "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/comment.md"

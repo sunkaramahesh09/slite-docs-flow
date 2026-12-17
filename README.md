@@ -7,6 +7,7 @@ A Claude Code plugin that keeps your **Slite documentation in sync with your cod
   request. Merging it publishes the pages to Slite.
 - **Automatic reminder (Stop hook)**: when Claude finishes, it checks whether code changed but its
   Slite page did not. If so, Claude asks you once whether to run `/update-docs`.
+- **`/check-docs`**: checks all pages against today's code at any time, and lists the ones that are behind.
 - **`/setup-slite-docs`**: a guided, one-time setup for a new repository.
 
 ## Install
@@ -60,7 +61,17 @@ the repository in Claude Code are offered the plugin automatically.
    change was made. Say no if no docs are needed (for example a small internal change).
 4. Ask Claude to raise the pull request. Code, docs and the reason go in one pull request.
 5. After review, merge. GitHub writes the pages to Slite. A page someone edited in Slite in the
-   meantime is skipped, never overwritten.
+   meantime is skipped, never overwritten, and GitHub says so in a comment on the pull request.
+   Ask Claude to run `/update-docs` for that page, and it joins both versions.
+
+You can run `/update-docs` many times on one branch, for example after review comments. Earlier page edits
+are kept, and an update that stopped halfway continues where it was.
+
+## Updating from 1.1 or older
+
+Each repository has its own copy of the publish script and workflows. After you update the plugin,
+`/update-docs` sees that the copy is older and asks to update it. Say yes: the older script can lose page
+edits when `/update-docs` runs twice on one branch.
 
 ## What is in this plugin
 
@@ -68,6 +79,7 @@ the repository in Claude Code are offered the plugin automatically.
 .claude-plugin/plugin.json       plugin name, version, description
 .claude-plugin/marketplace.json  lets people add it with /plugin marketplace add
 commands/update-docs.md          /update-docs
+commands/check-docs.md           /check-docs
 commands/setup-slite-docs.md     /setup-slite-docs
 hooks/hooks.json                 registers the Stop hook
 hooks/check-docs.py              the reminder: reads git and the knowledge map only
@@ -78,7 +90,9 @@ templates/                       files /setup-slite-docs copies into each reposi
 
 - The reminder does nothing in a repository without `docs/slite/knowledge-map.json`, so it never
   bothers other projects.
-- It asks only once for a set of changes, and again only if more code changes.
+- It asks only once for a set of changes, and again if more code changes, even after the docs were updated.
+- To undo a merge, revert the pull request on GitHub and merge the revert. Changed pages go back to the old
+  text. New pages stay in Slite: archive them there by hand.
 - The plugin never writes to Slite from your computer. Pages are written only when a reviewed pull
   request is merged. New pages work the same way: Claude proposes them in the chat, you confirm, and
   merging the pull request creates them in Slite. GitHub Actions then records their real IDs in the

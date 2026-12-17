@@ -3,10 +3,19 @@
 Keep Slite pages in the repository and publish approved changes back to Slite.
 
   pull ID [ID ...]            Download pages into docs/slite/pages/<id>.md (Claude Code, before editing).
-  check ID [ID ...]           Exit 1 if a page in Slite differs from the repository copy.
-  publish --base SHA --head SHA
+                              Never overwrites edits made on this branch: it saves Slite's version next to
+                              them instead, to be combined by hand and confirmed with "combined".
+  combined ID [ID ...]        Say that Slite's version, saved by pull, is now included in the local edits.
+  check ID [ID ...]           Exit 1 if a page was edited in Slite since the text this branch started from.
+                              Edits made on this branch do not count.
+  publish --base SHA|auto --head SHA [--pr-head SHA]
                               For each page file changed between the two commits: write the new text to
-                              Slite, but only if the live page still matches the "before" text at --base.
+                              Slite, but only if the live page is the version the change was based on.
+                              "auto" finds where the pull request starts, for merge, squash and rebase.
+  status                      Compare every page in the map with Slite and with the code's history, and list
+                              map paths that no longer exist and code no page covers. Read-only.
+  progress [start|done|unchanged ID ...]
+                              Remember which pages /update-docs still has to do (kept in .git, not committed).
   describe --base REF --head REF [--body FILE]
                               Print the pull request's "Slite documentation changes" section (red/green diff
                               per page), or with --body, replace that section in FILE. No Slite access needed.
@@ -19,15 +28,24 @@ New pages: a page that does not exist in Slite yet has a knowledge-map entry and
 with "new-" (for example docs/slite/pages/new-calculator-logic.md). Nothing is created until the pull
 request is merged: publish then creates the page under its "parent" (default: the map's channel) with
 its title and text, and the workflow records the real ID with record-ids.
+
+docs/slite/pulled/<id>.json says which Slite version a branch pulled, so publish can tell "the change
+includes the latest Slite edits" from "somebody edited Slite afterwards".
 """
 
 import argparse
+import difflib
+import fnmatch
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
+
+VERSION = "1.2.0"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -35,19 +53,32 @@ if not re.match(r"^(https://api\.slite\.com/|http://(127\.0\.0\.1|localhost)(:\d
     sys.exit("SLITE_API_BASE must be https://api.slite.com/... or a local test server.")
 PAGES = "docs/slite/pages"
 MAP = "docs/slite/knowledge-map.json"
+PULLED = "docs/slite/pulled"
 ID_RE = re.compile(r"^[A-Za-z0-9_\-]{6,64}$")
 
 
 def key():
     value = os.environ.get("SLITE_API_KEY", "").strip()
-    if not value and os.path.exists(".env"):
-        for line in open(".env", encoding="utf-8"):
+    common = git("rev-parse", "--git-common-dir")  # in a git worktree, .env is in the main folder
+    for path in (".env", os.path.join(os.path.dirname(os.path.abspath(common)), ".env") if common else ""):
+        if value or not path or not os.path.exists(path):
+            continue
+        for line in open(path, encoding="utf-8"):
             name, _, v = line.strip().partition("=")
             if name == "SLITE_API_KEY":
                 value = v.strip().strip("'\"")
     if not value:
-        sys.exit("SLITE_API_KEY is not set.")
+        sys.exit("SLITE_API_KEY is not set. Put it in the .env file in the repository root as SLITE_API_KEY=... "
+                 "(ask your Slite admin or a teammate for it, privately). On GitHub it is the repository "
+                 "secret SLITE_API_KEY.")
     return value
+
+
+def git(*args):
+    """Output of a git command, or "" if it failed."""
+    r = subprocess.run(["git", "-c", "core.quotepath=off", *args], capture_output=True, text=True,
+                       encoding="utf-8")
+    return r.stdout.strip() if r.returncode == 0 else ""
 
 
 def api(method, path, body=None):
@@ -119,46 +150,176 @@ def normalise(text):
 
 
 def git_show(sha, path):
-    result = subprocess.run(["git", "show", "{}:{}".format(sha, path)], capture_output=True, text=True)
+    result = subprocess.run(["git", "show", "{}:{}".format(sha, path)], capture_output=True, text=True,
+                            encoding="utf-8")
     return result.stdout if result.returncode == 0 else None
 
 
-def report(text):
+def report(text, attention=False):
+    """Print a line and add it to the job summary. With attention, also to the pull request comment."""
     print(text)
+    out = os.environ.get("SLITE_ATTENTION_OUT")
+    if attention and out:
+        with open(out, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(text + "\n\n")
 
 
+def digest(text):
+    return hashlib.sha256(normalise(text).encode("utf-8")).hexdigest()
+
+
+def same(a, b):
+    return a is not None and b is not None and normalise(a) == normalise(b)
+
+
+def read(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def record_path(page_id):
+    return PULLED + "/" + page_id + ".json"
+
+
+def private(name):
+    """A file inside .git: local to this checkout, never committed."""
+    return os.path.join(git("rev-parse", "--git-path", "slite-docs") or ".git/slite-docs", name)
+
+
+def main_refs():
+    """(the default branch, where this branch left it), or (None, None) if there is no such branch yet."""
+    ref = "origin/" + (load_map().get("branch") or "main")
+    if not git("rev-parse", "--verify", "--quiet", ref):
+        return None, None
+    return ref, git("merge-base", "HEAD", ref) or ref
+
+
+def pulled_here(page_id, ref):
+    """The Slite version this branch pulled (its digest), or None if this branch pulled nothing."""
+    mine = read(record_path(page_id))
+    if not mine or (ref and git_show(ref, record_path(page_id)) == mine):
+        return None
+    return json.loads(mine).get("slite")
+
+
+def save_record(page_id, live):
+    """Remember the Slite version, and the file as pulled, so a plain download does not look like an edit."""
+    blob = git("hash-object", path_for(page_id)) if same(read(path_for(page_id)), live) else ""
+    write(record_path(page_id), json.dumps(
+        {"slite": digest(live), "file": blob, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
+
+
+def show_difference(old, new, old_name, new_name):
+    for line in difflib.unified_diff(normalise(old).split("\n"), normalise(new).split("\n"),
+                                     old_name, new_name, n=0, lineterm=""):
+        if not line.startswith("@@"):
+            print("    " + line)
+
+
 def cmd_pull(ids):
-    os.makedirs(PAGES, exist_ok=True)
+    ref, fork = main_refs()
+    waiting = 0
     for page_id in ids:
-        content = fetch(page_id)
-        with open(path_for(page_id), "w", encoding="utf-8") as f:
-            f.write(content.rstrip() + "\n")
-        print("pulled", page_id)
-    return 0
+        path = path_for(page_id)
+        live, local = fetch(page_id), read(path)
+        pulled = pulled_here(page_id, ref)
+        start = git_show(fork or "HEAD", path)  # the text this branch started from
+        if same(local, live):
+            if not same(start, live) and pulled != digest(live):
+                save_record(page_id, live)
+            print("{}: already the same as Slite.".format(page_id))
+            continue
+        edited = local is not None and (digest(local) != pulled if pulled else not same(local, start))
+        if edited:
+            if pulled == digest(live) or (not pulled and same(start, live)):
+                print("{}: nothing new in Slite; the edits on this branch are kept.".format(page_id))
+                continue
+            waiting += 1
+            copy = private(page_id + ".slite.md")
+            write(copy, live.rstrip() + "\n")
+            print("{}: NOT overwritten, because this branch has edits. Slite's version is in {}.\n"
+                  "  Add what changed in Slite to {}, keeping the edits, then run: combined {}\n"
+                  "  Local file (-) and Slite (+):".format(page_id, copy, path, page_id))
+            show_difference(local, live, "local", "slite")
+            continue
+        write(path, live.rstrip() + "\n")
+        save_record(page_id, live)
+        print("{}: pulled.".format(page_id))
+        if local is not None:
+            print("  Repository copy (-) and Slite (+). A removed line may be an approved change that was never\n"
+                  "  published (its pull request was merged but the page was skipped): if so, put it back.")
+            show_difference(local, live, "repository", "slite")
+    return 1 if waiting else 0
+
+
+def cmd_combined(ids):
+    failed = 0
+    for page_id in ids:
+        copy = private(page_id + ".slite.md")
+        saved = read(copy)
+        if saved is None:
+            print("{}: there is no Slite version waiting to be combined.".format(page_id))
+            failed += 1
+            continue
+        live = fetch(page_id)
+        if not same(live, saved):
+            print("{}: edited in Slite again since then. Run pull again.".format(page_id))
+            failed += 1
+            continue
+        save_record(page_id, live)
+        os.unlink(copy)
+        print("{}: recorded. The change now includes the latest Slite version.".format(page_id))
+    return 1 if failed else 0
+
+
+def slite_state(page_id, live, ref, fork):
+    """matches | edited here | main is newer | changed in Slite"""
+    local = read(path_for(page_id))
+    if same(local, live):
+        return "matches"
+    if pulled_here(page_id, ref) == digest(live):
+        return "edited here"
+    if ref and same(git_show(ref, path_for(page_id)), live):
+        return "edited here" if same(git_show(fork, path_for(page_id)), live) else "main is newer"
+    return "changed in Slite"
 
 
 def cmd_check(ids):
-    stale = []
+    ref, fork = main_refs()
+    found = {}
     for page_id in ids:
         if is_new(page_id):
             print("{}: new page, not in Slite until the pull request is merged.".format(page_id))
             continue
-        local = open(path_for(page_id), encoding="utf-8").read() if os.path.exists(path_for(page_id)) else ""
-        if normalise(fetch(page_id)) != normalise(local):
-            stale.append(page_id)
-    if stale:
-        print("Changed in Slite since the repository copy: " + ", ".join(stale))
+        state = slite_state(page_id, fetch(page_id), ref, fork)
+        found.setdefault(state, []).append(page_id)
+    if found.get("edited here"):
+        print("Not edited in Slite; only this branch changed them: " + ", ".join(found["edited here"]))
+    if found.get("main is newer"):
+        print("Updated on the default branch since this branch started (bring it into this branch): "
+              + ", ".join(found["main is newer"]))
+    if found.get("changed in Slite"):
+        print("Changed in Slite since the repository copy (run pull): " + ", ".join(found["changed in Slite"]))
+    if found.get("main is newer") or found.get("changed in Slite"):
         return 1
-    print("All pages match Slite.")
+    print("No page needs a pull.")
     return 0
 
 
 def changed_files(base, head):
-    return subprocess.run(["git", "diff", "--name-only", base, head, "--", PAGES],
+    return subprocess.run(["git", "diff", "--name-only", "--no-renames", base, head, "--", PAGES],
                           capture_output=True, text=True, check=True).stdout.split()
 
 
@@ -190,16 +351,16 @@ def create_page(page_id, after, head_map):
     parent = (entry or {}).get("parent") or (head_map.get("channel") or {}).get("id")
     if not entry or not entry.get("title") or not parent:
         report("- `{}`: **not created**: it needs a title and a parent (or the map's channel) in "
-               "the knowledge map.".format(page_id))
+               "the knowledge map.".format(page_id), attention=True)
         return None, False
     title = entry["title"]
     # A rerun of this job must not create the page twice: reuse a page with the same title.
-    same = [n for n in children(parent) if n.get("title", "").strip() == title.strip()]
-    if same:
-        real = same[0]["id"]
+    twins = [n for n in children(parent) if n.get("title", "").strip() == title.strip()]
+    if twins:
+        real = twins[0]["id"]
         if normalise(fetch(real)) not in ("", normalise(after)):
             report("- `{}`: **not created**: a different page called \"{}\" already exists ({}). "
-                   "Rename one of them.".format(page_id, title, real))
+                   "Rename one of them.".format(page_id, title, real), attention=True)
             return None, False
         call("PUT", real, {"markdown": after})
     else:
@@ -207,56 +368,95 @@ def create_page(page_id, after, head_map):
                                               "markdown": after})
         real = note.get("id") if status in (200, 201) else None
         if not real:
-            report("- `{}`: **failed** to create \"{}\" (HTTP {}).".format(page_id, title, status))
+            report("- `{}`: **failed** to create \"{}\" (HTTP {}).".format(page_id, title, status), attention=True)
             return None, False
     if normalise(fetch(real)) != normalise(after):
         report("- `{}`: created as `{}` but its text did not save correctly. Check the page in "
-               "Slite; its ID is still recorded.".format(page_id, real))
+               "Slite; its ID is still recorded.".format(page_id, real), attention=True)
         return real, False
     report("- `{}`: **created** \"{}\" in Slite as `{}`.".format(page_id, title, real))
     return real, True
 
 
-def cmd_publish(base, head):
+def merge_base_of(head, pr_head):
+    """The commit on the default branch just before this pull request was merged.
+
+    Merge commit and squash: the first parent. Rebase: before the first of the pull request's commits,
+    which keep their author date and subject when GitHub replays them."""
+    parents = git("rev-list", "--parents", "-n", "1", head).split()[1:]
+    if len(parents) > 1 or not pr_head:
+        return head + "^1"
+    fmt = "--format=%at %s"
+    start = git("merge-base", pr_head, head + "^1")
+    theirs = set(git("log", "--no-merges", fmt, start + ".." + pr_head).splitlines()) if start else set()
+    count = 0
+    for line in git("log", "--first-parent", fmt, (start + ".." if start else "") + head).splitlines():
+        if line not in theirs:
+            break
+        count += 1
+    return "{}~{}".format(head, max(count, 1))
+
+
+def publish_page(page_id, path, base, head):
+    """Write one changed page to Slite. Returns True if Slite now has the approved text."""
+    before, after = git_show(base, path), git_show(head, path)
+    live = fetch(page_id)
+    if same(live, after):
+        report("- `{}`: already matches Slite; nothing to write.".format(page_id))
+        return True
+    # Safe to write if Slite still has the text this change started from: the copy that was on the default
+    # branch, or the newer Slite version this pull request pulled and built on.
+    record = git_show(head, record_path(page_id))
+    if record and record == git_show(base, record_path(page_id)):
+        record = None  # pulled by an earlier pull request, says nothing about this one
+    built_on_live = bool(record) and json.loads(record).get("slite") == digest(live)
+    if not same(live, before) and not built_on_live:
+        report("- `{}`: **skipped**, the page was edited in Slite after this change was prepared. Nothing was "
+               "overwritten. To publish it, ask Claude Code: \"Page {} was skipped, run /update-docs for it\"."
+               .format(page_id, page_id), attention=True)
+        return False
+    status, _ = call("PUT", page_id, {"markdown": after})
+    if status != 200 or not same(fetch(page_id), after):
+        report("- `{}`: **failed** to write (HTTP {}).".format(page_id, status), attention=True)
+        return False
+    report("- `{}`: published.".format(page_id))
+    return True
+
+
+def cmd_publish(base, head, pr_head=None):
+    if base == "auto":
+        base = merge_base_of(head, pr_head)
     changed = [p for p in changed_files(base, head) if is_page(p)]
     failed = 0
     created = {}
+    out = os.environ.get("SLITE_NEW_PAGES_OUT")
     head_map_text = git_show(head, MAP)
     head_map = json.loads(head_map_text) if head_map_text else {"pages": []}
     for path in changed:
         page_id = os.path.basename(path)[:-3]
-        before, after = git_show(base, path), git_show(head, path)
+        after = git_show(head, path)
         if after is None:
-            report("- `{}`: file removed; Slite page left as it is.".format(page_id))
+            if not is_new(page_id):
+                report("- `{}`: its file was removed. The page is still in Slite: archive it there by hand "
+                       "if it is no longer needed.".format(page_id), attention=True)
             continue
-        if is_new(page_id):
-            real, ok = create_page(page_id, after, head_map)
-            if real:
-                created[page_id] = real
-            if not ok:
-                failed += 1
-            continue
-        live = fetch(page_id)
-        if normalise(live) == normalise(after):
-            report("- `{}`: already matches Slite; nothing to write.".format(page_id))
-            continue
-        if before is not None and normalise(live) != normalise(before):
-            report("- `{}`: **skipped**, the page was edited in Slite after this change was prepared. "
-                   "Pull it again and redo the change.".format(page_id))
+        try:
+            if is_new(page_id):
+                real, ok = create_page(page_id, after, head_map)
+                if real:
+                    created[page_id] = real
+                    if out:  # after every page, so a later problem cannot lose an ID
+                        write(out, json.dumps(created))
+            else:
+                ok = publish_page(page_id, path, base, head)
+        except (RuntimeError, ValueError) as e:  # one bad page must not stop the others
+            report("- `{}`: **failed**: {}. Is the page deleted, or not shared with the API key?"
+                   .format(page_id, e), attention=True)
+            ok = False
+        if not ok:
             failed += 1
-            continue
-        status, _ = call("PUT", page_id, {"markdown": after})
-        if status != 200 or normalise(fetch(page_id)) != normalise(after):
-            report("- `{}`: **failed** to write (HTTP {}).".format(page_id, status))
-            failed += 1
-            continue
-        report("- `{}`: published.".format(page_id))
     if not changed:
         report("No page changes to publish.")
-    out = os.environ.get("SLITE_NEW_PAGES_OUT")
-    if out and created:
-        with open(out, "w", encoding="utf-8") as f:
-            json.dump(created, f)
     return 1 if failed else 0
 
 
@@ -320,6 +520,68 @@ def cmd_tree(root):
     return 0
 
 
+def covers(pattern, path):
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    if "*" in pattern:
+        return fnmatch.fnmatch(path, pattern)
+    return path == pattern
+
+
+def cmd_status():
+    """Facts for a check of all the docs. Whether a page is really wrong is decided by reading it."""
+    ref, fork = main_refs()
+    kmap = load_map()
+    files = git("ls-files").splitlines()
+    print("page\tSlite\tcode commits since the page was last updated\ttitle")
+    for page in kmap.get("pages", []):
+        page_id, paths = page.get("id") or "", page.get("paths") or []
+        if page.get("later") or (is_new(page_id) and not os.path.exists(path_for(page_id))):
+            slite, commits = "planned, not written yet", "-"
+        else:
+            if is_new(page_id):
+                slite = "new, created on merge"
+            else:
+                try:
+                    slite = slite_state(page_id, fetch(page_id), ref, fork)
+                except (RuntimeError, ValueError) as e:
+                    slite = "CANNOT READ ({})".format(e)
+            last = git("log", "-1", "--format=%H", "--", path_for(page_id))
+            commits = str(len(git("log", "--format=%h", last + "..HEAD", "--", *[":(glob)" + p + "**" if p.endswith("/")
+                                  else p for p in paths]).splitlines())) if last and paths else "-"
+        print("\t".join([page_id, slite, commits, page.get("title", "")]))
+        if page.get("behind"):
+            print("  known to be behind: " + page["behind"])
+        for pattern in paths:
+            if not any(covers(pattern, f) for f in files):
+                print("  path no longer exists: " + pattern)
+    code = kmap.get("code") or []
+    loose = [f for f in files if any(f.startswith(d) for d in code)
+             and not any(covers(p, f) for page in kmap.get("pages", []) for p in page.get("paths") or [])]
+    if loose:
+        print("Code no page covers ({}):".format(len(loose)))
+        for f in loose[:50]:
+            print("  " + f)
+    return 0
+
+
+def cmd_progress(action, ids):
+    """Which pages the current docs update still has to do. The Stop hook reads the same file."""
+    path, branch = private("progress.json"), git("rev-parse", "--abbrev-ref", "HEAD")
+    data = json.loads(read(path) or "{}")
+    if data.get("branch") != branch:
+        data = {"branch": branch, "pages": {}}
+    for page_id in ids:
+        data["pages"][check_id(page_id)] = {"status": {"start": "left"}.get(action, action), "at": time.time()}
+    if action:
+        write(path, json.dumps(data, indent=2) + "\n")
+    if not data["pages"]:
+        print("No docs update in progress on this branch.")
+    for page_id, page in data["pages"].items():
+        print("{}\t{}".format(page["status"], page_id))
+    return 0
+
+
 START = "<!-- slite-docs:start -->"
 END = "<!-- slite-docs:end -->"
 
@@ -332,11 +594,12 @@ def section(base, head):
     titles.update({i: t + " (new page, created on merge)" for i, t in titles.items() if is_new(i)})
     changed = [p for p in changed_files(base, head) if is_page(p)]
     out = [START, "_This section is regenerated automatically from the page files whenever the pull request "
-           "changes. Red lines are the current text in Slite; green lines are what merging writes._", ""]
+           "changes. Red lines are removed and green lines are added when you merge. Edits made in Slite since the "
+           "last copy can show here too._", ""]
     for path in changed:
         page_id = os.path.basename(path)[:-3]
-        diff = subprocess.run(["git", "diff", "-U0", base, head, "--", path],
-                              capture_output=True, text=True, check=True).stdout.splitlines()
+        diff = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", path],
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
         lines = [l for l in diff if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
         out += ["### " + titles.get(page_id, page_id), "", "```diff"]
         out += [l[0] + " " + l[1:].strip() for l in lines] + ["```", ""]
@@ -364,11 +627,17 @@ def cmd_describe(base, head, body_file):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("pull", "check"):
+    ap.add_argument("--version", action="version", version=VERSION)
+    for name in ("pull", "combined", "check"):
         sub.add_parser(name).add_argument("ids", nargs="+")
     p = sub.add_parser("publish")
     p.add_argument("--base", required=True)
     p.add_argument("--head", required=True)
+    p.add_argument("--pr-head")
+    sub.add_parser("status")
+    g = sub.add_parser("progress")
+    g.add_argument("action", nargs="?", choices=["start", "done", "unchanged"])
+    g.add_argument("ids", nargs="*")
     d = sub.add_parser("describe")
     d.add_argument("--base", required=True)
     d.add_argument("--head", default="HEAD")
@@ -377,6 +646,16 @@ def main():
     sub.add_parser("tree").add_argument("id")
     sub.add_parser("record-ids").add_argument("file")
     args = ap.parse_args()
+    for name in ("body", "file"):  # still right after moving to the repository root
+        if getattr(args, name, None):
+            setattr(args, name, os.path.abspath(getattr(args, name)))
+    os.chdir(git("rev-parse", "--show-toplevel") or ".")
+    if args.cmd == "combined":
+        return cmd_combined(args.ids)
+    if args.cmd == "status":
+        return cmd_status()
+    if args.cmd == "progress":
+        return cmd_progress(args.action, args.ids)
     if args.cmd == "describe":
         return cmd_describe(args.base, args.head, args.body)
     if args.cmd == "pull":
@@ -389,7 +668,7 @@ def main():
         return cmd_tree(args.id)
     if args.cmd == "record-ids":
         return cmd_record_ids(args.file)
-    return cmd_publish(args.base, args.head)
+    return cmd_publish(args.base, args.head, args.pr_head)
 
 
 if __name__ == "__main__":
