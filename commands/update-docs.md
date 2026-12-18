@@ -176,7 +176,7 @@ means `python3 .github/scripts/slite_docs.py`.
        including the change history line on each.", one bullet per page (title, what changed and
        why), and pages left unchanged.
    - Add the red/green before/after: save the body to a file, run
-     `python3 .github/scripts/slite_docs.py describe --base origin/main --body <file>`, and set the
+     `python3 .github/scripts/slite_docs.py describe --base origin/main --slite --body <file>`, and set the
      description from that file. (The "Slite docs description" workflow keeps that part up to date.)
    - Reply with the pull request link. Never merge it; the reviewer merges. Say that if a page cannot be
      published after merging, GitHub writes a comment on the pull request.

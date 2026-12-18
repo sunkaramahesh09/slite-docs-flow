@@ -21,9 +21,10 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
                               map paths that no longer exist and code no page covers. Read-only.
   progress [start|done|unchanged ID ...]
                               Remember which pages /update-docs still has to do (kept in .git, not committed).
-  describe --base REF --head REF [--body FILE]
+  describe --base REF --head REF [--body FILE] [--slite]
                               Print the pull request's "Slite documentation changes" section (red/green diff
-                              per page), or with --body, replace that section in FILE. No Slite access needed.
+                              per page), or with --body, replace that section in FILE. With --slite, compare
+                              with the live Slite pages (read-only), as the /update-docs review does.
   channels                    List the workspace's channels (id, number of pages, title). Read-only.
   tree ID                     List every page under a channel or page: id, last edited, title. Read-only.
   record-ids FILE             After publish: rename docs/slite/pages/new-<name>.md to <real id>.md and put
@@ -50,7 +51,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.3"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.4"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -641,31 +642,46 @@ START = "<!-- slite-docs:start -->"
 END = "<!-- slite-docs:end -->"
 
 
-def section(base, head):
-    """Markdown for the changed pages: a heading and a red/green diff block per page."""
+def section(base, head, slite=False):
+    """Markdown for the changed pages: a heading and a red/green diff block per page.
+
+    With slite, each page is compared with the live Slite page, so the reviewer sees what merging changes there.
+    A page Slite cannot be read for (no key, no access) is compared with the repository copy, and says so."""
     base = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True,
                           check=True).stdout.strip()
     titles = {p["id"]: p["title"] for p in load_map()["pages"] if p.get("id")}
     titles.update({i: t + " (new page, created on merge)" for i, t in titles.items() if is_new(i)})
     changed = [p for p in changed_files(base, head) if is_page(p)]
-    out = [START, "_This section is regenerated automatically from the page files whenever the pull request "
-           "changes. Red lines are removed and green lines are added when you merge. Edits made in Slite since the "
-           "last copy can show here too._", ""]
+    if slite:
+        intro = ("_What merging changes in Slite, checked against Slite when this pull request last changed. Red lines "
+                 "are removed and green lines are added. This section is regenerated automatically._")
+    else:
+        intro = ("_This section is regenerated automatically from the page files whenever the pull request changes. "
+                 "Red lines are removed and green lines are added when you merge. Edits made in Slite since the last "
+                 "copy can show here too._")
+    out = [START, intro, ""]
     for path in changed:
         page_id = os.path.basename(path)[:-3]
+        before, after = git_show(base, path), git_show(head, path)
         out += ["### " + titles.get(page_id, page_id), ""]
-        if git_show(base, record_path(page_id)) != git_show(head, record_path(page_id)) and git_show(base, path):
+        if slite and not is_new(page_id) and after is not None:
+            try:
+                out += review_block(fetch(page_id), after) + [""]
+                continue
+            except (RuntimeError, ValueError, SystemExit):
+                out += ["_Slite could not be read for this page, so this compares with the repository copy._", ""]
+        if git_show(base, record_path(page_id)) != git_show(head, record_path(page_id)) and before:
             out += ["_Someone edited this page in Slite, and this pull request includes their edit. Their lines "
                     "also show below, but they are already in Slite: merging does not change them._", ""]
-        out += review_block(git_show(base, path), git_show(head, path)) + [""]
+        out += review_block(before, after) + [""]
     if not changed:
         out.append("No Slite pages are changed by this pull request.")
     out.append(END)
     return "\n".join(out)
 
 
-def cmd_describe(base, head, body_file):
-    text = section(base, head)
+def cmd_describe(base, head, body_file, slite=False):
+    text = section(base, head, slite)
     if not body_file:
         print(text)
         return 0
@@ -701,6 +717,7 @@ def main():
     d.add_argument("--base", required=True)
     d.add_argument("--head", default="HEAD")
     d.add_argument("--body")
+    d.add_argument("--slite", action="store_true")
     sub.add_parser("channels")
     sub.add_parser("tree").add_argument("id")
     sub.add_parser("record-ids").add_argument("file")
@@ -718,7 +735,7 @@ def main():
     if args.cmd == "progress":
         return cmd_progress(args.action, args.ids)
     if args.cmd == "describe":
-        return cmd_describe(args.base, args.head, args.body)
+        return cmd_describe(args.base, args.head, args.body, args.slite)
     if args.cmd == "pull":
         return cmd_pull(args.ids)
     if args.cmd == "check":

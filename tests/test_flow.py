@@ -114,5 +114,11 @@ new(); DB[A]="A one slite\nA two"; g("checkout -qb f"); S("pull "+A); pg(A,"A on
 c,o=S("diff "+A+" --slite"); ok("review shows only what changes in Slite","What merging changes in Slite" in o and "+ A two code" in o and "A one slite" not in o,o)
 com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description notes Slite edits","already in Slite" in o and "+ A one slite" in o,o)
 new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("no note without Slite edits","already in Slite" not in o,o)
+# --- 1.2.4: the PR description compares with Slite (case: page skipped, then republished)
+new(); g("checkout -qb f"); pg(A,"A one\nA two red\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); DB[A]="A one\nA two\ntest line"
+g("checkout -qb g"); S("pull "+A); pg(A,"A one\nA two red\ntest line\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m g")
+c,o=S("describe --base HEAD^1 --head HEAD"); ok("old description shows only the Slite line","+ test line" in o and "red" not in o,o)
+c,o=S("describe --base HEAD^1 --head HEAD --slite"); ok("description shows what changes in Slite","+ A two red" in o and "- A two" in o and "test line" not in o and "What merging changes in Slite" in o,o)
+e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("describe --base HEAD^1 --head HEAD --slite",env=e); ok("no key: falls back and says so",c==0 and "could not be read" in o and "+ test line" in o,o)
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)

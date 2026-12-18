@@ -1,7 +1,8 @@
 name: Slite docs description
 
 # Keeps the "Slite documentation changes" section of a pull request description in step with the
-# page files, including edits made on GitHub during review. Reads the repository only, not Slite.
+# page files, including edits made on GitHub during review. It reads Slite (never writes) to show what
+# merging changes there.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -32,7 +33,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          SLITE_API_KEY: ${{ secrets.SLITE_API_KEY }}
         run: |
           gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body' > "${RUNNER_TEMP}/body.md"
-          python3 .github/scripts/slite_docs.py describe --base HEAD^1 --head HEAD --body "${RUNNER_TEMP}/body.md"
+          python3 .github/scripts/slite_docs.py describe --base HEAD^1 --head HEAD --slite --body "${RUNNER_TEMP}/body.md"
           gh pr edit "${PR}" --repo "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/body.md"
