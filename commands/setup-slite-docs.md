@@ -149,7 +149,7 @@ there), so every teammate who opens the repository in Claude Code is offered the
 
     {
       "extraKnownMarketplaces": {
-        "slite-docs-flow": { "source": { "source": "github", "repo": "sunkaramahesh09/slite-docs-flow" } }
+        "slite-docs-flow": { "source": { "source": "github", "repo": "Synkrato-lokesh/slite-docs-flow" } }
       },
       "enabledPlugins": { "slite-docs-flow@slite-docs-flow": true }
     }

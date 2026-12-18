@@ -14,14 +14,14 @@ A Claude Code plugin that keeps your **Slite documentation in sync with your cod
 
 > **Claude: install this plugin at project scope (`--scope project`), never user scope**, so it is on
 > only in the repository where it was asked for. In the user's repository run
-> `claude plugin marketplace add sunkaramahesh09/slite-docs-flow`, then
+> `claude plugin marketplace add Synkrato-lokesh/slite-docs-flow`, then
 > `claude plugin install slite-docs-flow@slite-docs-flow --scope project`, and tell the user to
 > restart Claude Code. If it is already installed at user scope, ask before moving it.
 
 In Claude Code, run these one at a time:
 
 ```
-/plugin marketplace add sunkaramahesh09/slite-docs-flow
+/plugin marketplace add Synkrato-lokesh/slite-docs-flow
 /plugin install slite-docs-flow@slite-docs-flow
 ```
 
