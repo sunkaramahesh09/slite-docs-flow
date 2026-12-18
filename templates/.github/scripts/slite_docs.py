@@ -47,7 +47,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.1"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.2"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -126,6 +126,12 @@ def call(method, page_id, body=None):
 TOKEN_RE = re.compile(r"([?&])apiToken=[^&\s)\]\"'<>]*&?")
 
 
+# Slite keeps an image or file link's ID but may change the file name after it on save (for example
+# /api/files/<id>/pipeline.png becomes /api/files/<id>/undefined). The ID is what finds the file, so compare
+# links without the name.
+FILE_NAME_RE = re.compile(r"(/api/files/[\w-]+)/[^\s)\]\"'<>?]*")
+
+
 def strip_tokens(text):
     return TOKEN_RE.sub(lambda m: m.group(1) if m.group(0).endswith("&") else "", text or "") if text else text
 
@@ -142,11 +148,13 @@ def path_for(page_id):
 
 
 def normalise(text):
-    """Ignore formatting Slite may change on save: spacing, blank lines, list and emphasis markers,
+    """Ignore formatting Slite may change on save: spacing, blank lines, list and emphasis markers, file names
+    after a file link's ID,
     code fence labels (Slite saves a code block with no language as ```raw) and table padding
     (Slite saves `| a | b |` as `|a|b|` and `|---|` as `|--|`)."""
     lines = []
     for line in strip_tokens(text).replace("\r", "").split("\n"):
+        line = FILE_NAME_RE.sub(r"\1", line)
         line = re.sub(r"^(\s*)(`{3,}|~{3,})[\w+#.-]*\s*$", r"\1\2", line)
         if line.strip().startswith("|"):
             line = re.sub(r"\s*\|\s*", "|", line.strip())
@@ -427,8 +435,13 @@ def publish_page(page_id, path, base, head):
                .format(page_id, page_id), attention=True)
         return False
     status, _ = call("PUT", page_id, {"markdown": after})
-    if status != 200 or not same(fetch(page_id), after):
+    if status != 200:
         report("- `{}`: **failed** to write (HTTP {}).".format(page_id, status), attention=True)
+        return False
+    if not same(fetch(page_id), after):
+        report("- `{}`: **written, but Slite's copy differs** from the approved text. Open the page in Slite and "
+               "check it, then ask Claude Code: \"Page {} differs after publishing, run /update-docs for it\"."
+               .format(page_id, page_id), attention=True)
         return False
     report("- `{}`: published.".format(page_id))
     return True

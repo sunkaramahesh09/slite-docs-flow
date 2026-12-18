@@ -1,8 +1,8 @@
 """Tests for slite_docs.py and the Stop hook, with a fake local Slite. Run: python3 tests/test_flow.py"""
-import json,os,subprocess,sys,threading,tempfile,shutil
+import json,os,re,subprocess,sys,threading,tempfile,shutil
 from http.server import *
 P=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SCR=P+"/templates/.github/scripts/slite_docs.py"; HK=P+"/hooks/check-docs.py"
-DB={}; CH={}
+DB={}; CH={}; RENAME=False
 class H(BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def out(s,c,d):
@@ -15,7 +15,7 @@ class H(BaseHTTPRequestHandler):
     def do_PUT(s):
         i=s.path.split("/notes/")[1].split("?")[0]; d=s.body()
         if i not in DB: return s.out(403,{})
-        DB[i]=d["markdown"]; s.out(200,{})
+        DB[i]=re.sub(r"(/api/files/\w+)/[^)\s]*",r"\1/undefined",d["markdown"]) if RENAME else d["markdown"]; s.out(200,{})
     def do_POST(s):
         d=s.body(); i="real"+str(len(CH))+"xx"; CH[i]=d["title"]; DB[i]=d["markdown"]; s.out(200,{"id":i})
 class Srv(HTTPServer):
@@ -83,6 +83,14 @@ new(); g("checkout -qb f"); pg(A,"A new\n"); com("d1"); g("checkout -q main"); w
 new(); g("checkout -qb f"); pg(A,"A new\n"); com(); merge("f"); g("checkout -qb rv"); g("revert --no-edit -m 1 HEAD"); r=merge("rv"); ok("revert restores Slite",r[0]==0 and DB[A].strip()=="A one\nA two",r)
 new(); g("checkout -qb f"); os.unlink("docs/slite/pages/pageCCC.md"); com(); r=merge("f"); ok("removed page: told to archive",r[0]==0 and "archive" in r[2] and "pageCCC" in DB,r)
 new(); g("checkout -qb f"); pg(A,"A new\n"); com(); sv=dict(DB); DB.clear(); r=merge("f"); DB.update(sv); c,o=S("publish --base HEAD^1 --head HEAD"); ok("rerun after outage",r[0]==1 and c==0 and "new" in DB[A],(r,o))
+# --- Slite renames the file in an image link on save (keeps the ID): still published, and a later PR is not skipped
+IMG="![d](https://slite.com/api/files/abc123/pic.png)"
+new(); RENAME=True; g("checkout -qb f"); pg(A,f"A one\n{IMG}\nA two\n"); com(); r=merge("f"); ok("image renamed by Slite: published",r[0]==0 and "published" in r[1] and "/undefined" in DB[A],r)
+g("checkout -qb f2"); pg(A,f"A one\n{IMG}\nA two later\n"); com(); r=merge("f2"); ok("image renamed by Slite: next PR not skipped",r[0]==0 and "two later" in DB[A],r)
+RENAME=False; new(); g("checkout -qb f"); pg(A,"A new\n"); com(); sv=H.do_PUT
+def lossy(s):
+    i=s.path.split("/notes/")[1].split("?")[0]; s.body(); DB[i]="something else"; s.out(200,{})
+H.do_PUT=lossy; r=merge("f"); H.do_PUT=sv; ok("read-back differs: said plainly",r[0]==1 and "differs" in r[2] and "HTTP" not in r[2],r)
 # --- new page
 m=json.loads(json.dumps(MAPD)); new(); g("checkout -qb f"); m["pages"].append({"id":"new-hist","title":"Hist","paths":["src/h/"]}); w("docs/slite/knowledge-map.json",json.dumps(m)); pg("new-hist","hello\n"); com(); r=merge("f"); c,o=S("record-ids ../new.json"); ok("new page created, id recorded",r[0]==0 and c==0 and os.path.exists("docs/slite/pages/real0xx.md") and "real0xx" in open("docs/slite/knowledge-map.json").read(),(r,o))
 # --- setup PR + catch up
