@@ -82,4 +82,6 @@ jobs:
               echo "If the Slite key expired or Slite was down, fix that and choose **Re-run jobs** in [this run](${RUN})."
             fi
           } > "${RUNNER_TEMP}/comment.md"
-          gh pr comment "${PR}" --repo "${GITHUB_REPOSITORY}" --body-file "${RUNNER_TEMP}/comment.md"
+          # REST, not `gh pr comment` (GraphQL can fail with the workflow token).
+          jq -n --rawfile body "${RUNNER_TEMP}/comment.md" '{body: $body}' |
+            gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --input - --silent
