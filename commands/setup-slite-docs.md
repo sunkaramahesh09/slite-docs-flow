@@ -136,6 +136,7 @@ Add this section to `CLAUDE.md` (create the file if missing; keep everything els
       chat before asking to confirm: the full red/green diff for a changed page, the whole text for a new
       page, and the file path. Saying that the file changed is not enough.
     - Never replace a page file with Slite's text by hand; use `slite_docs.py pull`, which keeps local edits.
+    - Edits people made in Slite are kept. Never remove or undo one without asking the developer first.
     - Merging the pull request writes the pages to Slite (`.github/workflows/slite-docs.yml`).
       Never write to Slite directly. New pages are proposed in the chat and created by the merge
       (see the `/update-docs` command).

@@ -37,7 +37,8 @@ means `python3 .github/scripts/slite_docs.py`.
    - With a PR number ($ARGUMENTS): `gh pr checkout $ARGUMENTS`, `git pull`, and `gh pr diff $ARGUMENTS`.
    - If no code changed (only files under `docs/slite/`, or nothing at all): continue only if there is docs
      work to do, that is a page that was skipped when an earlier pull request was merged, pages left from
-     an interrupted update, or a docs-only change the developer asked for. Otherwise say so and stop.
+     an interrupted update, or a docs-only change the developer asked for **in their own words**. Otherwise
+     say so and stop. An edit someone made in Slite is not docs work by itself: Slite already has it.
    - **A page that was skipped on merge**: its approved text is on `origin/main`, but Slite has a newer
      version. Start a branch from `origin/main`, do step 3 for that page, and put both together.
 2. Pick the pages: in `docs/slite/knowledge-map.json`, every page whose `paths` match a changed file
@@ -62,7 +63,12 @@ means `python3 .github/scripts/slite_docs.py`.
    `<real id>.md` and put the real ID in the map, and say so.
 3. Check the copies are current: `slite_docs.py check <page ids>` (new pages are skipped: they are not in
    Slite yet). Edits made on this branch are not a problem. Then, for what it reports:
-   - **Changed in Slite**: run `slite_docs.py pull <those ids>` and tell the developer what was edited there.
+   - **Changed in Slite**: run `slite_docs.py pull <those ids>` and show the developer what was edited there.
+     **Edits made in Slite are kept.** They were made on purpose by a person, so never remove, undo or
+     reword them on your own, even if they look like a test or unrelated to the code, and even if a
+     similar edit was removed earlier in this conversation. If one looks wrong, show it and ask:
+     "Someone changed this in Slite: keep it, or remove it?" Change it only when the developer answers
+     for that edit.
      - If this branch had no edits on the page, it is downloaded. Look at the removed (`-`) lines it prints:
        if one is an approved change that never reached Slite (see `git log -p` on the file), put it back.
      - If this branch has edits, `pull` does not overwrite them. It saves Slite's version in a separate
