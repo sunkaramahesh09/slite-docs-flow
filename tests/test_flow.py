@@ -109,5 +109,10 @@ c,o=S("diff "+A); ok("diff hides formatting-only lines",c==0 and "+ |%|Percent|"
 c,o=S("diff "+A+" --slite"); ok("diff against Slite","+ new line" in o and "- A one" in o,o)
 pg("new-xyz","# Hello\nworld\n"); c,o=S("diff new-xyz"); ok("diff shows a new page in full","New page" in o and "world" in o,o)
 com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description hides formatting-only lines","+ new line" in o and "|Key|" not in o and "New page" in o,o)
+# --- 1.2.3: review shows what changes in Slite; the PR description says when Slite edits are included
+new(); DB[A]="A one slite\nA two"; g("checkout -qb f"); S("pull "+A); pg(A,"A one slite\nA two code\n")
+c,o=S("diff "+A+" --slite"); ok("review shows only what changes in Slite","What merging changes in Slite" in o and "+ A two code" in o and "A one slite" not in o,o)
+com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description notes Slite edits","already in Slite" in o and "+ A one slite" in o,o)
+new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("no note without Slite edits","already in Slite" not in o,o)
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)

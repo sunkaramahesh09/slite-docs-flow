@@ -50,7 +50,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.1"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.3"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -259,8 +259,9 @@ def review_block(old, new):
     lines, hidden = changes(old, new)
     out = ["```diff"] + (lines or ["  (no change in the text)"]) + ["```"]
     if hidden:
-        out.append("_{} more changed line{} differ only in formatting (for example Slite's table spacing or list "
-                   "numbers) and are not shown._".format(hidden, "s" if hidden != 1 else ""))
+        out.append("_{} more changed line{} only in formatting (for example Slite's table spacing or list "
+                   "numbers), so {} not shown._".format(hidden, "s differ" if hidden != 1 else " differs",
+                                                        "they are" if hidden != 1 else "it is"))
     return out
 
 
@@ -276,7 +277,7 @@ def cmd_diff(ids, base=None, slite=False):
             start = base or fork or "HEAD"
             old, against = git_show(start, path), base or ("where this branch left " + ref if ref else "HEAD")
         print("### {} ({})".format(titles.get(page_id, page_id), path))
-        print("Compared with {}.".format(against))
+        print("What merging changes in Slite:" if slite else "Compared with {}:".format(against))
         print("\n".join(review_block(old, new)))
         print()
     return 0
@@ -652,7 +653,11 @@ def section(base, head):
            "last copy can show here too._", ""]
     for path in changed:
         page_id = os.path.basename(path)[:-3]
-        out += ["### " + titles.get(page_id, page_id), ""] + review_block(git_show(base, path), git_show(head, path)) + [""]
+        out += ["### " + titles.get(page_id, page_id), ""]
+        if git_show(base, record_path(page_id)) != git_show(head, record_path(page_id)) and git_show(base, path):
+            out += ["_Someone edited this page in Slite, and this pull request includes their edit. Their lines "
+                    "also show below, but they are already in Slite: merging does not change them._", ""]
+        out += review_block(git_show(base, path), git_show(head, path)) + [""]
     if not changed:
         out.append("No Slite pages are changed by this pull request.")
     out.append(END)
