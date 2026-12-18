@@ -22,6 +22,9 @@ means `python3 .github/scripts/slite_docs.py`.
      yes, copy the script and the two `.github/workflows/slite-docs*.yml` files from the plugin's
      templates, keeping the branch name this repository uses in `branches:`. Commit them separately as
      `chore: update slite-docs-flow files`. Never continue with an older script: it can lose edits.
+   - Compare the `## Slite documentation` section of `CLAUDE.md` with the one in
+     `${CLAUDE_PLUGIN_ROOT}/commands/setup-slite-docs.md` (Stage 6). If rules are missing, add them in the
+     same `chore: update slite-docs-flow files` commit, and say so.
    - If something is missing, say in simple words what and how to get it, then stop: Python 3 (`python3`),
      the Slite key in `.env` (from the Slite admin or a teammate, shared privately, never in this chat),
      or access to GitHub (`gh auth login`).

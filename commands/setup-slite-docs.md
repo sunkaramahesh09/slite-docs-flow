@@ -49,7 +49,7 @@ replacing it. List what was copied.
 3. The developer puts it in `.env` in the repository root as `SLITE_API_KEY=...`. Check the line
    exists without printing it (for example `grep -c '^SLITE_API_KEY=.' .env`).
 4. Make sure git ignores it: `git check-ignore .env` must print `.env`. If not, add `.env` to
-   `.gitignore`. If `git log --all --oneline -- .env` shows it was ever committed, stop and tell the
+   `.gitignore`. Add `__pycache__/` too (Python creates it when the script is run), if it is not there. If `git log --all --oneline -- .env` shows it was ever committed, stop and tell the
    developer the key must be revoked in Slite and a new one created.
 5. Verify the key works with a read-only call: `python3 .github/scripts/slite_docs.py channels`.
    An "Invalid apiKey" / HTTP 401 error means the key is wrong. Network errors: retry.
@@ -128,6 +128,11 @@ Add this section to `CLAUDE.md` (create the file if missing; keep everything els
     ## Slite documentation
     The Slite docs are kept in `docs/slite/pages/` (one file per page) and mapped to code in
     `docs/slite/knowledge-map.json`.
+    - This repository uses the slite-docs-flow plugin. If its commands (`/slite-docs-flow:update-docs`)
+      are not among your available commands or skills in this session, the plugin is not installed on
+      this computer. Say so once, in your first reply, in plain words: run
+      `claude plugin install slite-docs-flow@slite-docs-flow --scope project` in this folder, then restart
+      Claude Code; it needs read access to the GitHub repository `sunkaramahesh09/slite-docs-flow`.
     - When you finish a code change, suggest running `/update-docs` before any pull request is raised.
     - Before raising any pull request that changes code, follow the `/update-docs` command:
       the doc changes must be shown and confirmed, and the work context confirmed, in this

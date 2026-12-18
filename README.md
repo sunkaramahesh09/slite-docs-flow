@@ -32,6 +32,10 @@ access to it on GitHub.
 
 Or paste this repository's link into Claude Code and say "install this plugin".
 
+Commands from a plugin can show with its name in front, for example `/slite-docs-flow:update-docs`. If
+`/update-docs` says "Unknown command", the plugin is not installed for this folder yet: run the install command
+above in the repository and restart Claude Code.
+
 ## Set up a repository (once per repository)
 
 Open Claude Code in the repository and run:
