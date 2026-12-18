@@ -83,12 +83,14 @@ means `python3 .github/scripts/slite_docs.py`.
    the developer must see the text in your message. For each page:
    - its title, its file as a path they can click (`docs/slite/pages/<id>.md`), and what changed and why
      (one or two lines),
-   - **a changed page**: a ```` ```diff ```` block with the old lines as `- ` (red) and the new lines as
-     `+ ` (green), from `git diff -U0 $(git merge-base HEAD origin/main) -- docs/slite/pages/<id>.md`, so
-     committed and uncommitted edits are both included. Never shorten it. If some of the lines were edited
-     in Slite by someone else (step 3), say which.
-   - **a new page**: `git diff` shows nothing for a file git does not know yet, so mark it **New page** and
-     show its whole text in the chat.
+   - its changes, from `slite_docs.py diff <ids>`: copy its output into your message as it is. A changed
+     page is a ```` ```diff ```` block with the old lines as `- ` (red) and the new lines as `+ ` (green),
+     committed and uncommitted edits included. A new page is shown in full, marked **New page**. Never
+     shorten it, and do not use `git diff` for this: it also shows lines that differ only in formatting.
+   - If the page was pulled from Slite in step 3, also show `slite_docs.py diff <id> --slite`: what merging
+     changes in Slite. Say which lines people edited in Slite.
+   - If the output says some lines differ only in formatting, say in one sentence that these come from how
+     Slite saves pages (table spacing, list numbers) and change nothing for readers.
    Also list pages checked and left unchanged. Then ask:
    "Do these documentation changes look right? Tell me anything to change, or confirm them."
 6. If the developer asks for changes, edit the page files, then show the **full review again**, as in
@@ -136,7 +138,7 @@ means `python3 .github/scripts/slite_docs.py`.
      `- 2026-12-04 · Work summary: Fade-in shortened to 400 ms so music starts faster (assigned by self).`
      and the technology stack page gets
      `- 2026-12-04 · Work summary: App icon background changed to blue to match the new branding (assigned by self).`
-   Show the updated `git diff -U0` for those pages so the added line appears in red/green, and do
+   Show the updated `slite_docs.py diff` for those pages so the added line appears in red/green, and do
    not commit yet.
 8. **Ready check before any pull request.** When the developer says "raise the PR" (at any point, in
    any words), first check all of these in this conversation:

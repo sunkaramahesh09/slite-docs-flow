@@ -12,6 +12,11 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
                               For each page file changed between the two commits: write the new text to
                               Slite, but only if the live page is the version the change was based on.
                               "auto" finds where the pull request starts, for merge, squash and rebase.
+  diff ID [ID ...] [--base REF | --slite]
+                              Show each page's changes for review, as red/green lines, against where this
+                              branch started (or --base, or the live Slite page). Lines that differ only in
+                              formatting (Slite's table spacing, list numbers, spaces) are left out. A new page
+                              is shown in full.
   status                      Compare every page in the map with Slite and with the code's history, and list
                               map paths that no longer exist and code no page covers. Read-only.
   progress [start|done|unchanged ID ...]
@@ -45,7 +50,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.0"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.1"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -221,11 +226,60 @@ def save_record(page_id, live):
         {"slite": digest(live), "file": blob, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
 
 
+def changes(old, new):
+    """Red/green lines from old to new, leaving out lines whose text is the same once formatting is ignored.
+    Returns (lines like "- text" / "+ text", how many changed lines differed only in formatting)."""
+    def lines(text):
+        raw = [l.rstrip() for l in (text or "").replace("\r", "").split("\n")]
+        return [l for l in raw if normalise(l)], [normalise(l) for l in raw if normalise(l)]
+    (a, ka), (b, kb) = lines(old), lines(new)
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ka, kb, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += ["- " + l for l in a[i1:i2]] + ["+ " + l for l in b[j1:j2]]
+    # How many lines of the new text changed only in formatting, to say how many were left out.
+    total = sum(j2 - j1 for tag, i1, i2, j1, j2
+                in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != "equal")
+    return out, max(total - sum(1 for l in out if l.startswith("+ ")), 0)
+
+
 def show_difference(old, new, old_name, new_name):
-    for line in difflib.unified_diff(normalise(old).split("\n"), normalise(new).split("\n"),
-                                     old_name, new_name, n=0, lineterm=""):
-        if not line.startswith("@@"):
-            print("    " + line)
+    lines, _ = changes(old, new)
+    print("    ({} -, {} +)".format(old_name, new_name))
+    for line in lines:
+        print("    " + line)
+
+
+def review_block(old, new):
+    """Markdown for one page: a diff block, or the whole text of a new page."""
+    if old is None:
+        return ["**New page.** Its whole text:", "", "```markdown", (new or "").rstrip(), "```"]
+    if new is None:
+        return ["**Page file removed.** The page stays in Slite until someone archives it there."]
+    lines, hidden = changes(old, new)
+    out = ["```diff"] + (lines or ["  (no change in the text)"]) + ["```"]
+    if hidden:
+        out.append("_{} more changed line{} differ only in formatting (for example Slite's table spacing or list "
+                   "numbers) and are not shown._".format(hidden, "s" if hidden != 1 else ""))
+    return out
+
+
+def cmd_diff(ids, base=None, slite=False):
+    ref, fork = main_refs()
+    titles = {p["id"]: p.get("title", p["id"]) for p in load_map().get("pages", []) if p.get("id")}
+    for page_id in ids:
+        path = path_for(check_id(page_id))
+        new = read(path)
+        if slite:
+            old, against = (None, "Slite (not there yet)") if is_new(page_id) else (fetch(page_id), "Slite")
+        else:
+            start = base or fork or "HEAD"
+            old, against = git_show(start, path), base or ("where this branch left " + ref if ref else "HEAD")
+        print("### {} ({})".format(titles.get(page_id, page_id), path))
+        print("Compared with {}.".format(against))
+        print("\n".join(review_block(old, new)))
+        print()
+    return 0
 
 
 def cmd_pull(ids):
@@ -598,11 +652,7 @@ def section(base, head):
            "last copy can show here too._", ""]
     for path in changed:
         page_id = os.path.basename(path)[:-3]
-        diff = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", path],
-                              capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
-        lines = [l for l in diff if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
-        out += ["### " + titles.get(page_id, page_id), "", "```diff"]
-        out += [l[0] + " " + l[1:].strip() for l in lines] + ["```", ""]
+        out += ["### " + titles.get(page_id, page_id), ""] + review_block(git_show(base, path), git_show(head, path)) + [""]
     if not changed:
         out.append("No Slite pages are changed by this pull request.")
     out.append(END)
@@ -635,6 +685,10 @@ def main():
     p.add_argument("--head", required=True)
     p.add_argument("--pr-head")
     sub.add_parser("status")
+    f = sub.add_parser("diff")
+    f.add_argument("ids", nargs="+")
+    f.add_argument("--base")
+    f.add_argument("--slite", action="store_true")
     g = sub.add_parser("progress")
     g.add_argument("action", nargs="?", choices=["start", "done", "unchanged"])
     g.add_argument("ids", nargs="*")
@@ -652,6 +706,8 @@ def main():
     os.chdir(git("rev-parse", "--show-toplevel") or ".")
     if args.cmd == "combined":
         return cmd_combined(args.ids)
+    if args.cmd == "diff":
+        return cmd_diff(args.ids, args.base, args.slite)
     if args.cmd == "status":
         return cmd_status()
     if args.cmd == "progress":

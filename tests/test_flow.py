@@ -66,7 +66,7 @@ for how in("merge","squash","rebase"):
     ok(f"9 {how}: one PR publishes both",r[0]==0 and DB[A].strip()=="A one slite\nA two code" and "B two code" in DB["pageBBB"],r)
 new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); DB[A]="A one slite\nA two"; c,o=S("pull "+A); ok("9 both edited: not overwritten",c==1 and rd(A)=="A one\nA two code" and "slite" in o,o)
 com(); r=merge("f"); ok("9 uncombined never overwrites Slite",r[0]==1 and DB[A]=="A one slite\nA two" and "skipped" in r[2],r)
-g("checkout -qb f2"); c,o=S("pull "+A); ok("9 after skip: lost approved line is shown","-A two code" in o,o); pg(A,"A one slite\nA two code\n"); com(); r=merge("f2"); ok("9 after skip: recovered in one PR",r[0]==0 and DB[A].strip()=="A one slite\nA two code",r)
+g("checkout -qb f2"); c,o=S("pull "+A); ok("9 after skip: lost approved line is shown","- A two code" in o,o); pg(A,"A one slite\nA two code\n"); com(); r=merge("f2"); ok("9 after skip: recovered in one PR",r[0]==0 and DB[A].strip()=="A one slite\nA two code",r)
 new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); DB[A]="A one slite\nA two"; S("pull "+A); pg(A,"A one slite\nA two code\n"); c,o=S("combined "+A); ok("9 combined",c==0,o); com(); r=merge("f"); ok("9 combined publishes",r[0]==0 and "two code" in DB[A] and "slite" in DB[A],r)
 new(); g("checkout -qb f"); DB[A]="A one slite\nA two"; S("pull "+A); pg(A,"A one slite\nA two code\n"); com(); DB[A]="later edit"; r=merge("f"); ok("9 edited again after pull: skipped",r[0]==1 and DB[A]=="later edit",r)
 # stale record must not authorise
@@ -103,5 +103,11 @@ new(); g("checkout -qb f"); g("rm -q src/c.txt"); ok("hook: deleted code","c.txt
 # --- status, key, subfolder, worktree
 new(m); w("src/c.txt","9\n"); g("rm -rqf src/b"); w("src/zz.txt","1"); com(); DB[A]="edited"; del DB["pageBBB"]; c,o=S("status"); ok("status",c==0 and "pageAAA\tchanged in Slite\t0" in o and "CANNOT READ" in o and "pageCCC\tmatches\t1" in o and "no longer exists: src/b/" in o and "src/zz.txt" in o and "new-pay\tplanned" in o,o)
 e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("check "+A,env=e); ok("no key: plain message",c==1 and "ask your Slite admin" in o,o); w(".env","SLITE_API_KEY=fake\n"); g("worktree add -q ../wt"); os.chdir("../wt/src"); DB[A]="A one\nA two"; c,o=S("check "+A,env=e); ok("worktree + subfolder find key",c==0,o)
+# --- 1.2.1: formatting-only lines are hidden
+new(); pg(A,"| Key | What it does |\n| --- | --- |\n| 0 | Digit |\n\n1. one\n2. two\nA two  \n"); com(); g("push -q origin main"); g("fetch -q"); g("checkout -qb f"); pg(A,"|Key|What it does|\n|--|--|\n|0|Digit|\n|%|Percent|\n\n1. one\n1. two\nA two\nnew line\n")
+c,o=S("diff "+A); ok("diff hides formatting-only lines",c==0 and "+ |%|Percent|" in o and "+ new line" in o and "1. two" not in o and "|Key|" not in o and "4 more changed lines" in o,o)
+c,o=S("diff "+A+" --slite"); ok("diff against Slite","+ new line" in o and "- A one" in o,o)
+pg("new-xyz","# Hello\nworld\n"); c,o=S("diff new-xyz"); ok("diff shows a new page in full","New page" in o and "world" in o,o)
+com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description hides formatting-only lines","+ new line" in o and "|Key|" not in o and "New page" in o,o)
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)
