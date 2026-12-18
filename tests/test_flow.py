@@ -87,6 +87,12 @@ new(); g("checkout -qb f"); pg(A,"A new\n"); com(); sv=dict(DB); DB.clear(); r=m
 m=json.loads(json.dumps(MAPD)); new(); g("checkout -qb f"); m["pages"].append({"id":"new-hist","title":"Hist","paths":["src/h/"]}); w("docs/slite/knowledge-map.json",json.dumps(m)); pg("new-hist","hello\n"); com(); r=merge("f"); c,o=S("record-ids ../new.json"); ok("new page created, id recorded",r[0]==0 and c==0 and os.path.exists("docs/slite/pages/real0xx.md") and "real0xx" in open("docs/slite/knowledge-map.json").read(),(r,o))
 # --- setup PR + catch up
 new(); g("checkout -qb f"); DB["pageDDD"]="D one"; c,o=S("pull pageDDD"); ok("first download",c==0 and rd("pageDDD")=="D one",o); pg("pageDDD","D one\nD two\n"); com(); r=merge("f"); ok("setup and catch-up in one PR",r[0]==0 and "D two" in DB["pageDDD"],r)
+# --- describe (pull request description)
+new(); g("checkout -qb f"); DB["pageDDD"]="D one"; S("pull pageDDD"); pg(A,"A one\nA two new\n"); com(); c,o=S("describe --base main --head HEAD")
+ok("describe: changed page shows its diff, a downloaded copy is only listed",c==0 and "+ A two new" in o and "- A two" in o and "- pageDDD" in o and "+ D one" not in o,o)
+pg("pageBBB","".join(f"B line {i} with some more text\n" for i in range(6000))); com(); w("../b.md","Intro\n"); c,o=S("describe --base main --head HEAD --body ../b.md"); b=open("../b.md").read()
+ok("describe: stays under GitHub's size limit",c==0 and len(b)<=60000 and b.startswith("Intro") and "+ A two new" in b and "Lines removed: 2, added: 6000" in b,(c,o,len(b)))
+c,o=S("describe --base main --head HEAD --body ../b.md"); ok("describe: second run replaces the section",c==0 and open("../b.md").read()==b,o)
 # --- main newer
 new(); g("checkout -qb f"); pg(A,"A one\nA two f\n"); com(); g("checkout -qb g main"); pg(A,"A one g\nA two\n"); com(); merge("g"); g("checkout -q f"); c,o=S("check "+A); ok("10 check: main is newer",c==1 and "bring it into" in o,o)
 # --- hook

@@ -19,6 +19,8 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
   describe --base REF --head REF [--body FILE]
                               Print the pull request's "Slite documentation changes" section (red/green diff
                               per page), or with --body, replace that section in FILE. No Slite access needed.
+                              With --body the description stays under GitHub's size limit: pages that do not
+                              fit get a line count, and pages copied from Slite unchanged are only listed.
   channels                    List the workspace's channels (id, number of pages, title). Read-only.
   tree ID                     List every page under a channel or page: id, last edited, title. Read-only.
   record-ids FILE             After publish: rename docs/slite/pages/new-<name>.md to <real id>.md and put
@@ -45,7 +47,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.0"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.1"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -593,41 +595,79 @@ def cmd_progress(action, ids):
 
 START = "<!-- slite-docs:start -->"
 END = "<!-- slite-docs:end -->"
+# GitHub keeps a pull request description of up to 65,536 characters. It does not save a longer one, and still
+# answers "200 OK". Stay well under that, leaving room for text added by hand.
+ROOM = 60000
 
 
-def section(base, head):
-    """Markdown for the changed pages: a heading and a red/green diff block per page."""
+def copied_from_slite(page_id, path, base, head):
+    """True if the file is exactly the Slite text this pull request downloaded: nothing new to publish."""
+    record = git_show(head, record_path(page_id))
+    if not record or record == git_show(base, record_path(page_id)):
+        return False
+    blob = json.loads(record).get("file")
+    return bool(blob) and blob == git("rev-parse", "{}:{}".format(head, path))
+
+
+def section(base, head, room=None):
+    """Markdown for the changed pages: a heading and a red/green diff block per page.
+
+    With room, the section stays within that many characters: a page whose diff does not fit gets a line count
+    and a pointer to the Files changed tab instead."""
     base = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True,
                           check=True).stdout.strip()
     titles = {p["id"]: p["title"] for p in load_map()["pages"] if p.get("id")}
     titles.update({i: t + " (new page, created on merge)" for i, t in titles.items() if is_new(i)})
     changed = [p for p in changed_files(base, head) if is_page(p)]
-    out = [START, "_This section is regenerated automatically from the page files whenever the pull request "
+    top = [START, "_This section is regenerated automatically from the page files whenever the pull request "
            "changes. Red lines are removed and green lines are added when you merge. Edits made in Slite since the "
            "last copy can show here too._", ""]
+    pages, copies = [], []  # pages: (short, full) markdown for each changed page
     for path in changed:
         page_id = os.path.basename(path)[:-3]
+        title = titles.get(page_id, page_id)
+        if copied_from_slite(page_id, path, base, head):
+            copies.append(title)
+            continue
         diff = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", path],
                               capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
         lines = [l for l in diff if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
-        out += ["### " + titles.get(page_id, page_id), "", "```diff"]
-        out += [l[0] + " " + l[1:].strip() for l in lines] + ["```", ""]
+        removed = sum(l[0] == "-" for l in lines)
+        short = "\n".join(["### " + title, "", "Lines removed: {}, added: {}. Too long to show here: see the "
+                           "**Files changed** tab.".format(removed, len(lines) - removed), ""])
+        full = "\n".join(["### " + title, "", "```diff"] + [l[0] + " " + l[1:].strip() for l in lines] + ["```", ""])
+        pages.append((short, full))
+    if copies:
+        pages.append(("\n".join(["### Unchanged copies of Slite pages", "", "These files are the Slite text as this "
+                                 "branch downloaded it, so there is nothing new to publish for them:", ""]
+                                + ["- " + t for t in copies] + [""]),) * 2)
     if not changed:
-        out.append("No Slite pages are changed by this pull request.")
+        top.append("No Slite pages are changed by this pull request.")
+    used = sum(len(t) + 1 for t in top) + sum(len(short) + 1 for short, _ in pages) + len(END)
+    out = list(top)
+    for short, full in pages:
+        if room is None or used + len(full) - len(short) <= room:
+            used += len(full) - len(short)
+            out.append(full)
+        else:
+            out.append(short)
+    if room is not None and used > room:
+        out = top + ["{} pages are changed, too many to list here: see the **Files changed** tab."
+                     .format(len(changed))]
     out.append(END)
     return "\n".join(out)
 
 
 def cmd_describe(base, head, body_file):
-    text = section(base, head)
     if not body_file:
-        print(text)
+        print(section(base, head))
         return 0
     body = open(body_file, encoding="utf-8").read()
     if START in body and END in body:
-        body = body[:body.index(START)] + text + body[body.index(END) + len(END):]
+        before, after = body[:body.index(START)], body[body.index(END) + len(END):]
     else:
-        body = body.rstrip() + "\n\n" + text + "\n"
+        before, after = body.rstrip() + "\n\n", "\n"
+    body = before + section(base, head, ROOM - len(before) - len(after)) + after
     with open(body_file, "w", encoding="utf-8") as f:
         f.write(body)
     return 0
