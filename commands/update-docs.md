@@ -82,7 +82,8 @@ means `python3 .github/scripts/slite_docs.py`.
        file and shows the difference. Edit the page so it has **both**: what people changed in Slite and the
        edits made here. If the two disagree, ask. Then run `slite_docs.py combined <id>`.
        Never run `combined` before the page really has both: after it, merging replaces Slite's version.
-   - **Updated on the default branch**: another pull request changed the page. Bring `origin/main` into this
+   - **Updated on the default branch**: another pull request changed the page (GitHub may also have said so in a
+     comment on this pull request). Bring `origin/main` into this
      branch (commit first) and keep both changes, including both "Change history" lines, then check again.
    Never overwrite a page file with Slite's text yourself.
 4. Edit `docs/slite/pages/<id>.md` only where the code change makes the text wrong or incomplete.

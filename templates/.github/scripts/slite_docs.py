@@ -17,6 +17,9 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
                               branch started (or --base, or the live Slite page). Lines that differ only in
                               formatting (Slite's table spacing, list numbers, spaces) are left out. A new page
                               is shown in full.
+  notify --head SHA --pr N [--pr-head SHA] [--branch NAME]
+                              After a merge: write a comment on every other open pull request that changes one of
+                              the same Slite pages, saying to run /update-docs again before merging. Needs gh.
   status                      Compare every page in the map with Slite and with the code's history, and list
                               map paths that no longer exist and code no page covers. Read-only.
   progress [start|done|unchanged ID ...]
@@ -51,7 +54,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.5"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.7"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -528,6 +531,42 @@ def cmd_publish(base, head, pr_head=None):
     return 1 if failed else 0
 
 
+def cmd_notify(head, pr, pr_head=None, branch=None):
+    """Tell the other open pull requests that change the same pages what to do."""
+    base = merge_base_of(head, pr_head)
+    changed = [p for p in changed_files(base, head) if is_page(p) and not is_new(os.path.basename(p)[:-3])
+               and git_show(head, p) is not None]
+    if not changed:
+        print("No existing Slite page changed; nobody to tell.")
+        return 0
+    branch = branch or load_map().get("branch") or "main"
+    found = subprocess.run(["gh", "pr", "list", "--base", branch, "--state", "open", "--limit", "100",
+                            "--json", "number,files"], capture_output=True, text=True, encoding="utf-8")
+    if found.returncode != 0:
+        print("Could not list open pull requests: " + found.stderr.strip())
+        return 1
+    titles = {p.get("id"): p.get("title") for p in load_map().get("pages", [])}
+    for other in json.loads(found.stdout or "[]"):
+        if str(other.get("number")) == str(pr):
+            continue
+        theirs = {f.get("path") for f in other.get("files") or []}
+        same = [p for p in changed if p in theirs]
+        if not same:
+            continue
+        names = ", ".join("**{}**".format(titles.get(os.path.basename(p)[:-3]) or os.path.basename(p)[:-3])
+                          for p in same)
+        body = ("**Slite docs**\n\n{} {} just changed by #{}, which is now merged. This pull request changes the "
+                "same {}.\n\nBefore merging, open Claude Code on this branch and run "
+                "`/slite-docs-flow:update-docs`. Claude will bring in the latest version and keep both changes."
+                ).format("The page" if len(same) == 1 else "The pages", names + (" was" if len(same) == 1 else " were"),
+                         pr, "page" if len(same) == 1 else "pages")
+        done = subprocess.run(["gh", "pr", "comment", str(other["number"]), "--body", body],
+                              capture_output=True, text=True)
+        print("#{}: {}".format(other["number"], "told" if done.returncode == 0 else "could not comment: "
+                                                + done.stderr.strip()))
+    return 0
+
+
 def cmd_record_ids(file):
     """Rename new-<name>.md files to their real Slite IDs and update the knowledge map."""
     created = json.load(open(file, encoding="utf-8"))
@@ -733,6 +772,11 @@ def main():
     sub.add_parser("channels")
     sub.add_parser("tree").add_argument("id")
     sub.add_parser("record-ids").add_argument("file")
+    n = sub.add_parser("notify")
+    n.add_argument("--head", required=True)
+    n.add_argument("--pr", required=True)
+    n.add_argument("--pr-head")
+    n.add_argument("--branch")
     args = ap.parse_args()
     for name in ("body", "file"):  # still right after moving to the repository root
         if getattr(args, name, None):
@@ -756,6 +800,8 @@ def main():
         return cmd_channels()
     if args.cmd == "tree":
         return cmd_tree(args.id)
+    if args.cmd == "notify":
+        return cmd_notify(args.head, args.pr, args.pr_head, args.branch)
     if args.cmd == "record-ids":
         return cmd_record_ids(args.file)
     return cmd_publish(args.base, args.head, args.pr_head)

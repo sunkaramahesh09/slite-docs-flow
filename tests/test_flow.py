@@ -126,5 +126,12 @@ new(); g("checkout -qb f"); pg(A,"A new\n"); com(); g("checkout -q main"); g("me
 c,o=S("publish --base HEAD^1 --head HEAD",env=dict(ENV,SLITE_API_KEY="wrong",SLITE_ATTENTION_OUT=att)); ok("wrong key: plain reason",c==1 and "the Slite key is wrong or expired (HTTP 401)" in open(att).read(),o)
 del DB["pageBBB"]; c,o=S("status"); ok("status: plain reason for unreadable page","CANNOT READ: the page is not shared" in o,o)
 new(); g("checkout -qb f"); w("src/c.txt","2\n"); ok("hook says not to ask twice","do not ask again" in hook())
+# --- 1.2.7: tell other open pull requests that change the same page
+new(); bindir=os.path.abspath("../bin"); os.makedirs(bindir); log=os.path.abspath("../gh.log")
+w(bindir+"/gh",'#!/bin/sh\nif [ "$2" = "list" ]; then echo \'[{"number":13,"files":[{"path":"docs/slite/pages/pageAAA.md"}]},{"number":14,"files":[{"path":"docs/slite/pages/pageAAA.md"},{"path":"src/x"}]},{"number":15,"files":[{"path":"docs/slite/pages/pageBBB.md"}]}]\'; else echo "$@" >> '+log+'; fi\n'); os.chmod(bindir+"/gh",0o755)
+w("docs/slite/knowledge-map.json",json.dumps({"pages":[{"id":"pageAAA","title":"UI page","paths":[]}]})); com("map")
+g("checkout -qb f"); pg(A,"A changed\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f")
+c,o=S("notify --head HEAD --pr 13 --branch main",env=dict(ENV,PATH=bindir+":"+ENV["PATH"])); t=open(log).read() if os.path.exists(log) else ""
+ok("notify: comments only on other PRs with the same page",c==0 and "comment 14" in t and "comment 13" not in t and "comment 15" not in t and "UI page" in t and "update-docs" in t,(o,t))
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)
