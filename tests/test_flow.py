@@ -9,6 +9,7 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(d).encode(); s.send_response(c); s.send_header("Content-Length",str(len(b))); s.end_headers(); s.wfile.write(b)
     def body(s): return json.loads(s.rfile.read(int(s.headers["Content-Length"])))
     def do_GET(s):
+        if s.headers.get("Authorization")=="Bearer wrong": return s.out(401,{})
         i=s.path.split("/notes/")[1].split("?")[0]
         if i.endswith("/children"): return s.out(200,{"notes":[{"id":k,"title":v} for k,v in CH.items()]})
         s.out(200,{"id":i,"content":DB[i]}) if i in DB else s.out(403,{})
@@ -120,5 +121,10 @@ g("checkout -qb g"); S("pull "+A); pg(A,"A one\nA two red\ntest line\n"); com();
 c,o=S("describe --base HEAD^1 --head HEAD"); ok("old description shows only the Slite line","+ test line" in o and "red" not in o,o)
 c,o=S("describe --base HEAD^1 --head HEAD --slite"); ok("description shows what changes in Slite","+ A two red" in o and "- A two" in o and "test line" not in o and "What merging changes in Slite" in o,o)
 e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("describe --base HEAD^1 --head HEAD --slite",env=e); ok("no key: falls back and says so",c==0 and "could not be read" in o and "+ test line" in o,o)
+# --- 1.2.5: plain reasons for failures; hook does not ask twice
+new(); g("checkout -qb f"); pg(A,"A new\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); att=os.path.abspath("../att2.md")
+c,o=S("publish --base HEAD^1 --head HEAD",env=dict(ENV,SLITE_API_KEY="wrong",SLITE_ATTENTION_OUT=att)); ok("wrong key: plain reason",c==1 and "the Slite key is wrong or expired (HTTP 401)" in open(att).read(),o)
+del DB["pageBBB"]; c,o=S("status"); ok("status: plain reason for unreadable page","CANNOT READ: the page is not shared" in o,o)
+new(); g("checkout -qb f"); w("src/c.txt","2\n"); ok("hook says not to ask twice","do not ask again" in hook())
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)

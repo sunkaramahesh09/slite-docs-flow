@@ -164,6 +164,9 @@ def main():
     lines.append(
         "Do not edit any docs until the developer answers. If they say no docs are needed, just stop."
     )
+    lines.append(
+        "If your last message already asked the developer about these docs, do not ask again: just stop."
+    )
     print(json.dumps({"decision": "block", "reason": "\n".join(lines)}))
 
 

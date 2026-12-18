@@ -53,9 +53,13 @@ means `python3 .github/scripts/slite_docs.py`.
      only if it goes under a page rather than straight in the channel);
    - write the whole page in `docs/slite/pages/new-<short-name>.md` in step 4.
    Merging the pull request creates the page in Slite, and GitHub Actions then commits its real ID.
-   **Removed feature:** if all the code a page describes is gone, ask what to do with the page. If it
-   covers other things too, remove only the old part. If not, remove its map entry and page file, and tell
-   the developer to archive the page in Slite by hand after merging (this flow never deletes a page).
+   **Removed feature:** if all the code a page describes is gone, ask about that page **on its own**, as a
+   separate question, never folded into another question such as whether to run `/update-docs`:
+   "The <title> page describes only code that is now gone. Remove it from the project (you then archive it
+   in Slite by hand), or keep it?" Wait for the answer. **Remove**: delete its map entry and page file, and
+   tell the developer to archive the page in Slite after merging (this flow never deletes a page). **Keep**:
+   leave the page and its map entry, and remove only the paths that no longer exist. If a page also covers
+   other code, just remove the old part of it.
    When the list of pages is clear, run `slite_docs.py progress start <page ids>`.
    **Leftover new pages:** if the map on `origin/main` still has a `new-...` entry whose page already
    exists in Slite (GitHub could not commit the ID), find it with

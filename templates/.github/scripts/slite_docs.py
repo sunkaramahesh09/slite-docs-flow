@@ -51,7 +51,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.4"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.5"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -123,6 +123,19 @@ def check_id(page_id):
 def call(method, page_id, body=None):
     check_id(page_id)
     return api(method, "/notes/" + page_id + ("?format=md" if method == "GET" else ""), body)
+
+
+def why(error):
+    """A plain reason for a failed Slite call, from the HTTP status in its message."""
+    text = str(error)
+    for code, reason in (("HTTP 401", "the Slite key is wrong or expired"),
+                         ("HTTP 403", "the page is not shared with the Slite key, or the key may not read it"),
+                         ("HTTP 404", "the page was deleted or moved in Slite"),
+                         ("HTTP 429", "Slite asked to slow down; try again in a few minutes"),
+                         ("HTTP 0", "Slite could not be reached")):
+        if code in text:
+            return "{} ({})".format(reason, code)
+    return text
 
 
 def fetch(page_id):
@@ -506,8 +519,7 @@ def cmd_publish(base, head, pr_head=None):
             else:
                 ok = publish_page(page_id, path, base, head)
         except (RuntimeError, ValueError) as e:  # one bad page must not stop the others
-            report("- `{}`: **failed**: {}. Is the page deleted, or not shared with the API key?"
-                   .format(page_id, e), attention=True)
+            report("- `{}`: **failed**: {}.".format(page_id, why(e)), attention=True)
             ok = False
         if not ok:
             failed += 1
@@ -601,7 +613,7 @@ def cmd_status():
                 try:
                     slite = slite_state(page_id, fetch(page_id), ref, fork)
                 except (RuntimeError, ValueError) as e:
-                    slite = "CANNOT READ ({})".format(e)
+                    slite = "CANNOT READ: " + why(e)
             last = git("log", "-1", "--format=%H", "--", path_for(page_id))
             commits = str(len(git("log", "--format=%h", last + "..HEAD", "--", *[":(glob)" + p + "**" if p.endswith("/")
                                   else p for p in paths]).splitlines())) if last and paths else "-"
