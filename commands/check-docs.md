@@ -18,7 +18,8 @@ If `docs/slite/knowledge-map.json` does not exist, suggest `/setup-slite-docs` a
    look: the text is the real check. If a page changed in Slite, use the Slite version. For many pages, ask
    whether to check everything or one part of the app.
 4. Show a table: page, verdict, what is wrong. The verdict is **Current**, **Behind** or **Unclear** (ask the
-   developer). Below it, list pages that cannot be read in Slite (deleted, or not shared with the key), map paths
+   developer). An edit made in Slite is the person's choice: show it, and never suggest removing it unless
+   it contradicts the code. Below it, list pages that cannot be read in Slite (deleted, or not shared with the key), map paths
    that no longer exist, and code no page covers.
 5. Ask: "Save this list, so you can fix the pages later? Or fix some now?"
    - **Save**: in the map, set `"behind": "<what is wrong>"` on each Behind page and remove it from pages that are

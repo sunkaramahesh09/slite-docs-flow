@@ -14,8 +14,14 @@ Claude Code: `/setup-slite-docs` added them, `/update-docs` uses them.
 In the knowledge map, a page can also have `"later": true` (planned, not written yet) and `"behind": "..."`
 (what is wrong and still has to be fixed).
 
-**New teammate?** You need access to this repository and the plugin, Python 3, and the Slite key in your own
-`.env` file as `SLITE_API_KEY=...`. Ask for the key privately, and never commit `.env`.
+**New teammate?** You need:
+
+- access to this repository, and read access to `Synkrato-lokesh/slite-docs-flow` (the plugin);
+- the plugin: in this folder run `claude plugin install slite-docs-flow@slite-docs-flow --scope project`,
+  then restart Claude Code. Its commands start with `/slite-docs-flow:`, for example
+  `/slite-docs-flow:update-docs`;
+- Python 3;
+- the Slite key in your own `.env` file as `SLITE_API_KEY=...`. Ask for it privately, and never commit `.env`.
 
 New pages: Claude proposes them in the chat; once you confirm, they are written in the pull request as
 `docs/slite/pages/new-<name>.md`, and merging creates them in Slite. GitHub Actions then renames the file to the

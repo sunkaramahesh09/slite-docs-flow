@@ -22,6 +22,9 @@ means `python3 .github/scripts/slite_docs.py`.
      yes, copy the script and the two `.github/workflows/slite-docs*.yml` files from the plugin's
      templates, keeping the branch name this repository uses in `branches:`. Commit them separately as
      `chore: update slite-docs-flow files`. Never continue with an older script: it can lose edits.
+   - Compare the `## Slite documentation` section of `CLAUDE.md` with the one in
+     `${CLAUDE_PLUGIN_ROOT}/commands/setup-slite-docs.md` (Stage 6). If rules are missing, add them in the
+     same `chore: update slite-docs-flow files` commit, and say so.
    - If something is missing, say in simple words what and how to get it, then stop: Python 3 (`python3`),
      the Slite key in `.env` (from the Slite admin or a teammate, shared privately, never in this chat),
      or access to GitHub (`gh auth login`).
@@ -37,7 +40,8 @@ means `python3 .github/scripts/slite_docs.py`.
    - With a PR number ($ARGUMENTS): `gh pr checkout $ARGUMENTS`, `git pull`, and `gh pr diff $ARGUMENTS`.
    - If no code changed (only files under `docs/slite/`, or nothing at all): continue only if there is docs
      work to do, that is a page that was skipped when an earlier pull request was merged, pages left from
-     an interrupted update, or a docs-only change the developer asked for. Otherwise say so and stop.
+     an interrupted update, or a docs-only change the developer asked for **in their own words**. Otherwise
+     say so and stop. An edit someone made in Slite is not docs work by itself: Slite already has it.
    - **A page that was skipped on merge**: its approved text is on `origin/main`, but Slite has a newer
      version. Start a branch from `origin/main`, do step 3 for that page, and put both together.
 2. Pick the pages: in `docs/slite/knowledge-map.json`, every page whose `paths` match a changed file
@@ -52,9 +56,13 @@ means `python3 .github/scripts/slite_docs.py`.
      only if it goes under a page rather than straight in the channel);
    - write the whole page in `docs/slite/pages/new-<short-name>.md` in step 4.
    Merging the pull request creates the page in Slite, and GitHub Actions then commits its real ID.
-   **Removed feature:** if all the code a page describes is gone, ask what to do with the page. If it
-   covers other things too, remove only the old part. If not, remove its map entry and page file, and tell
-   the developer to archive the page in Slite by hand after merging (this flow never deletes a page).
+   **Removed feature:** if all the code a page describes is gone, ask about that page **on its own**, as a
+   separate question, never folded into another question such as whether to run `/update-docs`:
+   "The <title> page describes only code that is now gone. Remove it from the project (you then archive it
+   in Slite by hand), or keep it?" Wait for the answer. **Remove**: delete its map entry and page file, and
+   tell the developer to archive the page in Slite after merging (this flow never deletes a page). **Keep**:
+   leave the page and its map entry, and remove only the paths that no longer exist. If a page also covers
+   other code, just remove the old part of it.
    When the list of pages is clear, run `slite_docs.py progress start <page ids>`.
    **Leftover new pages:** if the map on `origin/main` still has a `new-...` entry whose page already
    exists in Slite (GitHub could not commit the ID), find it with
@@ -62,14 +70,20 @@ means `python3 .github/scripts/slite_docs.py`.
    `<real id>.md` and put the real ID in the map, and say so.
 3. Check the copies are current: `slite_docs.py check <page ids>` (new pages are skipped: they are not in
    Slite yet). Edits made on this branch are not a problem. Then, for what it reports:
-   - **Changed in Slite**: run `slite_docs.py pull <those ids>` and tell the developer what was edited there.
+   - **Changed in Slite**: run `slite_docs.py pull <those ids>` and show the developer what was edited there.
+     **Edits made in Slite are kept.** They were made on purpose by a person, so never remove, undo or
+     reword them on your own, even if they look like a test or unrelated to the code, and even if a
+     similar edit was removed earlier in this conversation. If one looks wrong, show it and ask:
+     "Someone changed this in Slite: keep it, or remove it?" Change it only when the developer answers
+     for that edit.
      - If this branch had no edits on the page, it is downloaded. Look at the removed (`-`) lines it prints:
        if one is an approved change that never reached Slite (see `git log -p` on the file), put it back.
      - If this branch has edits, `pull` does not overwrite them. It saves Slite's version in a separate
        file and shows the difference. Edit the page so it has **both**: what people changed in Slite and the
        edits made here. If the two disagree, ask. Then run `slite_docs.py combined <id>`.
        Never run `combined` before the page really has both: after it, merging replaces Slite's version.
-   - **Updated on the default branch**: another pull request changed the page. Bring `origin/main` into this
+   - **Updated on the default branch**: another pull request changed the page (GitHub may also have said so in a
+     comment on this pull request). Bring `origin/main` into this
      branch (commit first) and keep both changes, including both "Change history" lines, then check again.
    Never overwrite a page file with Slite's text yourself.
 4. Edit `docs/slite/pages/<id>.md` only where the code change makes the text wrong or incomplete.
@@ -83,12 +97,15 @@ means `python3 .github/scripts/slite_docs.py`.
    the developer must see the text in your message. For each page:
    - its title, its file as a path they can click (`docs/slite/pages/<id>.md`), and what changed and why
      (one or two lines),
-   - **a changed page**: a ```` ```diff ```` block with the old lines as `- ` (red) and the new lines as
-     `+ ` (green), from `git diff -U0 $(git merge-base HEAD origin/main) -- docs/slite/pages/<id>.md`, so
-     committed and uncommitted edits are both included. Never shorten it. If some of the lines were edited
-     in Slite by someone else (step 3), say which.
-   - **a new page**: `git diff` shows nothing for a file git does not know yet, so mark it **New page** and
-     show its whole text in the chat.
+   - **what merging will change in Slite**, from `slite_docs.py diff <ids> --slite`: copy its output into
+     your message as it is. A changed page is a ```` ```diff ```` block with the old lines as `- ` (red) and
+     the new lines as `+ ` (green). A new page is shown in full, marked **New page**. Show only this one
+     view: no comparison with `main` or with the repository copy. Never shorten it, and do not use
+     `git diff` for this: it also shows lines that differ only in formatting.
+   - If the page was pulled from Slite in step 3, say in one line which edits people made in Slite: they
+     are already in Slite, so they are not in the red/green.
+   - If the output says some lines differ only in formatting, say in one sentence that these come from how
+     Slite saves pages (table spacing, list numbers) and change nothing for readers.
    Also list pages checked and left unchanged. Then ask:
    "Do these documentation changes look right? Tell me anything to change, or confirm them."
 6. If the developer asks for changes, edit the page files, then show the **full review again**, as in
@@ -136,7 +153,7 @@ means `python3 .github/scripts/slite_docs.py`.
      `- 2026-12-04 · Work summary: Fade-in shortened to 400 ms so music starts faster (assigned by self).`
      and the technology stack page gets
      `- 2026-12-04 · Work summary: App icon background changed to blue to match the new branding (assigned by self).`
-   Show the updated `git diff -U0` for those pages so the added line appears in red/green, and do
+   Show the updated `slite_docs.py diff <ids> --slite` for those pages so the added line appears in red/green, and do
    not commit yet.
 8. **Ready check before any pull request.** When the developer says "raise the PR" (at any point, in
    any words), first check all of these in this conversation:
@@ -167,7 +184,7 @@ means `python3 .github/scripts/slite_docs.py`.
        including the change history line on each.", one bullet per page (title, what changed and
        why), and pages left unchanged.
    - Add the red/green before/after: save the body to a file, run
-     `python3 .github/scripts/slite_docs.py describe --base origin/main --body <file>`, and set the
+     `python3 .github/scripts/slite_docs.py describe --base origin/main --slite --body <file>`, and set the
      description from that file. (The "Slite docs description" workflow keeps that part up to date.)
    - Reply with the pull request link. Never merge it; the reviewer merges. Say that if a page cannot be
      published after merging, GitHub writes a comment on the pull request.

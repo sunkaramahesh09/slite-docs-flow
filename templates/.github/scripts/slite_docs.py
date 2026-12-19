@@ -12,13 +12,22 @@ Keep Slite pages in the repository and publish approved changes back to Slite.
                               For each page file changed between the two commits: write the new text to
                               Slite, but only if the live page is the version the change was based on.
                               "auto" finds where the pull request starts, for merge, squash and rebase.
+  diff ID [ID ...] [--base REF | --slite]
+                              Show each page's changes for review, as red/green lines, against where this
+                              branch started (or --base, or the live Slite page). Lines that differ only in
+                              formatting (Slite's table spacing, list numbers, spaces) are left out. A new page
+                              is shown in full.
+  notify --head SHA --pr N [--pr-head SHA] [--branch NAME]
+                              After a merge: write a comment on every other open pull request that changes one of
+                              the same Slite pages, saying to run /update-docs again before merging. Needs gh.
   status                      Compare every page in the map with Slite and with the code's history, and list
                               map paths that no longer exist and code no page covers. Read-only.
   progress [start|done|unchanged ID ...]
                               Remember which pages /update-docs still has to do (kept in .git, not committed).
-  describe --base REF --head REF [--body FILE]
+  describe --base REF --head REF [--body FILE] [--slite]
                               Print the pull request's "Slite documentation changes" section (red/green diff
-                              per page), or with --body, replace that section in FILE. No Slite access needed.
+                              per page), or with --body, replace that section in FILE. With --slite, compare
+                              with the live Slite pages (read-only), as the /update-docs review does.
                               With --body the description stays under GitHub's size limit: pages that do not
                               fit get a line count, and pages copied from Slite unchanged are only listed.
   channels                    List the workspace's channels (id, number of pages, title). Read-only.
@@ -47,7 +56,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.2.2"  # the slite-docs-flow plugin version this file came from
+VERSION = "1.2.8"  # the slite-docs-flow plugin version this file came from
 
 API = os.environ.get("SLITE_API_BASE", "https://api.slite.com/v1").rstrip("/")
 # The key is only ever sent to Slite itself, or to a local test server.
@@ -119,6 +128,19 @@ def check_id(page_id):
 def call(method, page_id, body=None):
     check_id(page_id)
     return api(method, "/notes/" + page_id + ("?format=md" if method == "GET" else ""), body)
+
+
+def why(error):
+    """A plain reason for a failed Slite call, from the HTTP status in its message."""
+    text = str(error)
+    for code, reason in (("HTTP 401", "the Slite key is wrong or expired"),
+                         ("HTTP 403", "the page is not shared with the Slite key, or the key may not read it"),
+                         ("HTTP 404", "the page was deleted or moved in Slite"),
+                         ("HTTP 429", "Slite asked to slow down; try again in a few minutes"),
+                         ("HTTP 0", "Slite could not be reached")):
+        if code in text:
+            return "{} ({})".format(reason, code)
+    return text
 
 
 # Slite adds a new download token to every image and file link each time a page is read. It is not part of
@@ -240,11 +262,61 @@ def save_record(page_id, live):
         {"slite": digest(live), "file": blob, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
 
 
+def changes(old, new):
+    """Red/green lines from old to new, leaving out lines whose text is the same once formatting is ignored.
+    Returns (lines like "- text" / "+ text", how many changed lines differed only in formatting)."""
+    def lines(text):
+        raw = [l.rstrip() for l in (text or "").replace("\r", "").split("\n")]
+        return [l for l in raw if normalise(l)], [normalise(l) for l in raw if normalise(l)]
+    (a, ka), (b, kb) = lines(old), lines(new)
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ka, kb, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += ["- " + l for l in a[i1:i2]] + ["+ " + l for l in b[j1:j2]]
+    # How many lines of the new text changed only in formatting, to say how many were left out.
+    total = sum(j2 - j1 for tag, i1, i2, j1, j2
+                in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != "equal")
+    return out, max(total - sum(1 for l in out if l.startswith("+ ")), 0)
+
+
 def show_difference(old, new, old_name, new_name):
-    for line in difflib.unified_diff(normalise(old).split("\n"), normalise(new).split("\n"),
-                                     old_name, new_name, n=0, lineterm=""):
-        if not line.startswith("@@"):
-            print("    " + line)
+    lines, _ = changes(old, new)
+    print("    ({} -, {} +)".format(old_name, new_name))
+    for line in lines:
+        print("    " + line)
+
+
+def review_block(old, new):
+    """Markdown for one page: a diff block, or the whole text of a new page."""
+    if old is None:
+        return ["**New page.** Its whole text:", "", "```markdown", (new or "").rstrip(), "```"]
+    if new is None:
+        return ["**Page file removed.** The page stays in Slite until someone archives it there."]
+    lines, hidden = changes(old, new)
+    out = ["```diff"] + (lines or ["  (no change in the text)"]) + ["```"]
+    if hidden:
+        out.append("_{} more changed line{} only in formatting (for example Slite's table spacing or list "
+                   "numbers), so {} not shown._".format(hidden, "s differ" if hidden != 1 else " differs",
+                                                        "they are" if hidden != 1 else "it is"))
+    return out
+
+
+def cmd_diff(ids, base=None, slite=False):
+    ref, fork = main_refs()
+    titles = {p["id"]: p.get("title", p["id"]) for p in load_map().get("pages", []) if p.get("id")}
+    for page_id in ids:
+        path = path_for(check_id(page_id))
+        new = read(path)
+        if slite:
+            old, against = (None, "Slite (not there yet)") if is_new(page_id) else (fetch(page_id), "Slite")
+        else:
+            start = base or fork or "HEAD"
+            old, against = git_show(start, path), base or ("where this branch left " + ref if ref else "HEAD")
+        print("### {} ({})".format(titles.get(page_id, page_id), path))
+        print("What merging changes in Slite:" if slite else "Compared with {}:".format(against))
+        print("\n".join(review_block(old, new)))
+        print()
+    return 0
 
 
 def cmd_pull(ids):
@@ -474,14 +546,60 @@ def cmd_publish(base, head, pr_head=None):
             else:
                 ok = publish_page(page_id, path, base, head)
         except (RuntimeError, ValueError) as e:  # one bad page must not stop the others
-            report("- `{}`: **failed**: {}. Is the page deleted, or not shared with the API key?"
-                   .format(page_id, e), attention=True)
+            report("- `{}`: **failed**: {}.".format(page_id, why(e)), attention=True)
             ok = False
         if not ok:
             failed += 1
     if not changed:
         report("No page changes to publish.")
     return 1 if failed else 0
+
+
+def cmd_notify(head, pr, pr_head=None, branch=None):
+    """Tell the other open pull requests that change the same pages what to do."""
+    base = merge_base_of(head, pr_head)
+    changed = [p for p in changed_files(base, head) if is_page(p) and not is_new(os.path.basename(p)[:-3])
+               and git_show(head, p) is not None]
+    if not changed:
+        print("No existing Slite page changed; nobody to tell.")
+        return 0
+    branch = branch or load_map().get("branch") or "main"
+    # REST (gh api), not `gh pr list` / `gh pr comment`: those use GraphQL, which can fail with the workflow token.
+    repo = os.environ.get("GITHUB_REPOSITORY") or "{owner}/{repo}"
+
+    def gh_lines(path):
+        r = subprocess.run(["gh", "api", "--paginate", "repos/{}/{}".format(repo, path), "--jq", ".[] | " +
+                            (".number" if path.startswith("pulls?") else ".filename")],
+                           capture_output=True, text=True, encoding="utf-8")
+        if r.returncode != 0:
+            raise RuntimeError(r.stderr.strip())
+        return [l for l in r.stdout.splitlines() if l.strip()]
+    try:
+        others = [{"number": int(n), "files": [{"path": f} for f in gh_lines("pulls/{}/files?per_page=100".format(n))]}
+                  for n in gh_lines("pulls?base={}&state=open&per_page=100".format(branch)) if n != str(pr)]
+    except RuntimeError as e:
+        print("Could not list open pull requests: " + str(e))
+        return 1
+    titles = {p.get("id"): p.get("title") for p in load_map().get("pages", [])}
+    for other in others:
+        if str(other.get("number")) == str(pr):
+            continue
+        theirs = {f.get("path") for f in other.get("files") or []}
+        same = [p for p in changed if p in theirs]
+        if not same:
+            continue
+        names = ", ".join("**{}**".format(titles.get(os.path.basename(p)[:-3]) or os.path.basename(p)[:-3])
+                          for p in same)
+        body = ("**Slite docs**\n\n{} {} just changed by #{}, which is now merged. This pull request changes the "
+                "same {}.\n\nBefore merging, open Claude Code on this branch and run "
+                "`/slite-docs-flow:update-docs`. Claude will bring in the latest version and keep both changes."
+                ).format("The page" if len(same) == 1 else "The pages", names + (" was" if len(same) == 1 else " were"),
+                         pr, "page" if len(same) == 1 else "pages")
+        done = subprocess.run(["gh", "api", "repos/{}/issues/{}/comments".format(repo, other["number"]),
+                               "-f", "body=" + body, "--silent"], capture_output=True, text=True, encoding="utf-8")
+        print("#{}: {}".format(other["number"], "told" if done.returncode == 0 else "could not comment: "
+                                                + done.stderr.strip()))
+    return 0
 
 
 def cmd_record_ids(file):
@@ -569,7 +687,7 @@ def cmd_status():
                 try:
                     slite = slite_state(page_id, fetch(page_id), ref, fork)
                 except (RuntimeError, ValueError) as e:
-                    slite = "CANNOT READ ({})".format(e)
+                    slite = "CANNOT READ: " + why(e)
             last = git("log", "-1", "--format=%H", "--", path_for(page_id))
             commits = str(len(git("log", "--format=%h", last + "..HEAD", "--", *[":(glob)" + p + "**" if p.endswith("/")
                                   else p for p in paths]).splitlines())) if last and paths else "-"
@@ -622,9 +740,26 @@ def copied_from_slite(page_id, path, base, head):
     return bool(blob) and blob == git("rev-parse", "{}:{}".format(head, path))
 
 
-def section(base, head, room=None):
+def page_block(page_id, base, head, path, slite):
+    """Markdown lines for one changed page (without its heading)."""
+    before, after = git_show(base, path), git_show(head, path)
+    out = []
+    if slite and not is_new(page_id) and after is not None:
+        try:
+            return review_block(fetch(page_id), after)
+        except (RuntimeError, ValueError, SystemExit):
+            out += ["_Slite could not be read for this page, so this compares with the repository copy._", ""]
+    if git_show(base, record_path(page_id)) != git_show(head, record_path(page_id)) and before:
+        out += ["_Someone edited this page in Slite, and this pull request includes their edit. Their lines "
+                "also show below, but they are already in Slite: merging does not change them._", ""]
+    return out + review_block(before, after)
+
+
+def section(base, head, slite=False, room=None):
     """Markdown for the changed pages: a heading and a red/green diff block per page.
 
+    With slite, each page is compared with the live Slite page, so the reviewer sees what merging changes there.
+    A page Slite cannot be read for (no key, no access) is compared with the repository copy, and says so.
     With room, the section stays within that many characters: a page whose diff does not fit gets a line count
     and a pointer to the Files changed tab instead."""
     base = subprocess.run(["git", "merge-base", base, head], capture_output=True, text=True,
@@ -632,9 +767,14 @@ def section(base, head, room=None):
     titles = {p["id"]: p["title"] for p in load_map()["pages"] if p.get("id")}
     titles.update({i: t + " (new page, created on merge)" for i, t in titles.items() if is_new(i)})
     changed = [p for p in changed_files(base, head) if is_page(p)]
-    top = [START, "_This section is regenerated automatically from the page files whenever the pull request "
-           "changes. Red lines are removed and green lines are added when you merge. Edits made in Slite since the "
-           "last copy can show here too._", ""]
+    if slite:
+        intro = ("_What merging changes in Slite, checked against Slite when this pull request last changed. Red lines "
+                 "are removed and green lines are added. This section is regenerated automatically._")
+    else:
+        intro = ("_This section is regenerated automatically from the page files whenever the pull request changes. "
+                 "Red lines are removed and green lines are added when you merge. Edits made in Slite since the last "
+                 "copy can show here too._")
+    top = [START, intro, ""]
     pages, copies = [], []  # pages: (short, full) markdown for each changed page
     for path in changed:
         page_id = os.path.basename(path)[:-3]
@@ -642,13 +782,14 @@ def section(base, head, room=None):
         if copied_from_slite(page_id, path, base, head):
             copies.append(title)
             continue
-        diff = subprocess.run(["git", "diff", "-U0", "--no-renames", base, head, "--", path],
-                              capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()
-        lines = [l for l in diff if l[:1] in "+-" and not l.startswith(("+++", "---")) and l[1:].strip()]
-        removed = sum(l[0] == "-" for l in lines)
-        short = "\n".join(["### " + title, "", "Lines removed: {}, added: {}. Too long to show here: see the "
-                           "**Files changed** tab.".format(removed, len(lines) - removed), ""])
-        full = "\n".join(["### " + title, "", "```diff"] + [l[0] + " " + l[1:].strip() for l in lines] + ["```", ""])
+        block = page_block(page_id, base, head, path, slite)
+        if git_show(base, path) is None:
+            count = "New page, {} lines.".format(len((git_show(head, path) or "").strip().splitlines()))
+        else:
+            count = "Lines removed: {}, added: {}.".format(sum(l.startswith("- ") for l in block),
+                                                         sum(l.startswith("+ ") for l in block))
+        short = "\n".join(["### " + title, "", count + " Too long to show here: see the **Files changed** tab.", ""])
+        full = "\n".join(["### " + title, ""] + block + [""])
         pages.append((short, full))
     if copies:
         pages.append(("\n".join(["### Unchanged copies of Slite pages", "", "These files are the Slite text as this "
@@ -671,16 +812,16 @@ def section(base, head, room=None):
     return "\n".join(out)
 
 
-def cmd_describe(base, head, body_file):
+def cmd_describe(base, head, body_file, slite=False):
     if not body_file:
-        print(section(base, head))
+        print(section(base, head, slite))
         return 0
     body = open(body_file, encoding="utf-8").read()
     if START in body and END in body:
         before, after = body[:body.index(START)], body[body.index(END) + len(END):]
     else:
         before, after = body.rstrip() + "\n\n", "\n"
-    body = before + section(base, head, ROOM - len(before) - len(after)) + after
+    body = before + section(base, head, slite, ROOM - len(before) - len(after)) + after
     with open(body_file, "w", encoding="utf-8") as f:
         f.write(body)
     return 0
@@ -697,6 +838,10 @@ def main():
     p.add_argument("--head", required=True)
     p.add_argument("--pr-head")
     sub.add_parser("status")
+    f = sub.add_parser("diff")
+    f.add_argument("ids", nargs="+")
+    f.add_argument("--base")
+    f.add_argument("--slite", action="store_true")
     g = sub.add_parser("progress")
     g.add_argument("action", nargs="?", choices=["start", "done", "unchanged"])
     g.add_argument("ids", nargs="*")
@@ -704,9 +849,15 @@ def main():
     d.add_argument("--base", required=True)
     d.add_argument("--head", default="HEAD")
     d.add_argument("--body")
+    d.add_argument("--slite", action="store_true")
     sub.add_parser("channels")
     sub.add_parser("tree").add_argument("id")
     sub.add_parser("record-ids").add_argument("file")
+    n = sub.add_parser("notify")
+    n.add_argument("--head", required=True)
+    n.add_argument("--pr", required=True)
+    n.add_argument("--pr-head")
+    n.add_argument("--branch")
     args = ap.parse_args()
     for name in ("body", "file"):  # still right after moving to the repository root
         if getattr(args, name, None):
@@ -714,12 +865,14 @@ def main():
     os.chdir(git("rev-parse", "--show-toplevel") or ".")
     if args.cmd == "combined":
         return cmd_combined(args.ids)
+    if args.cmd == "diff":
+        return cmd_diff(args.ids, args.base, args.slite)
     if args.cmd == "status":
         return cmd_status()
     if args.cmd == "progress":
         return cmd_progress(args.action, args.ids)
     if args.cmd == "describe":
-        return cmd_describe(args.base, args.head, args.body)
+        return cmd_describe(args.base, args.head, args.body, args.slite)
     if args.cmd == "pull":
         return cmd_pull(args.ids)
     if args.cmd == "check":
@@ -728,6 +881,8 @@ def main():
         return cmd_channels()
     if args.cmd == "tree":
         return cmd_tree(args.id)
+    if args.cmd == "notify":
+        return cmd_notify(args.head, args.pr, args.pr_head, args.branch)
     if args.cmd == "record-ids":
         return cmd_record_ids(args.file)
     return cmd_publish(args.base, args.head, args.pr_head)

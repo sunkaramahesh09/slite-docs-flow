@@ -1,7 +1,8 @@
 name: Slite docs description
 
 # Keeps the "Slite documentation changes" section of a pull request description in step with the
-# page files, including edits made on GitHub during review. Reads the repository only, not Slite.
+# page files, including edits made on GitHub during review. It reads Slite (never writes) to show what
+# merging changes there.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -32,13 +33,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          SLITE_API_KEY: ${{ secrets.SLITE_API_KEY }}
         # REST, not `gh pr view` / `gh pr edit`: those use GraphQL, which can fail with the workflow token
         # ("Something went wrong while executing your query").
         # GitHub can answer "200 OK" and still keep the old description (it does for one over 65,536
         # characters), so read it back and fail if the new text is not there.
         run: |
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "${RUNNER_TEMP}/body.md"
-          python3 .github/scripts/slite_docs.py describe --base HEAD^1 --head HEAD --body "${RUNNER_TEMP}/body.md"
+          python3 .github/scripts/slite_docs.py describe --base HEAD^1 --head HEAD --slite --body "${RUNNER_TEMP}/body.md"
           jq -n --rawfile body "${RUNNER_TEMP}/body.md" '{body: $body}' |
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --input - --silent
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "${RUNNER_TEMP}/saved.md"

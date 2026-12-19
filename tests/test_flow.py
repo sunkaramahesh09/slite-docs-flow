@@ -9,6 +9,7 @@ class H(BaseHTTPRequestHandler):
         b=json.dumps(d).encode(); s.send_response(c); s.send_header("Content-Length",str(len(b))); s.end_headers(); s.wfile.write(b)
     def body(s): return json.loads(s.rfile.read(int(s.headers["Content-Length"])))
     def do_GET(s):
+        if s.headers.get("Authorization")=="Bearer wrong": return s.out(401,{})
         i=s.path.split("/notes/")[1].split("?")[0]
         if i.endswith("/children"): return s.out(200,{"notes":[{"id":k,"title":v} for k,v in CH.items()]})
         s.out(200,{"id":i,"content":DB[i]}) if i in DB else s.out(403,{})
@@ -66,7 +67,7 @@ for how in("merge","squash","rebase"):
     ok(f"9 {how}: one PR publishes both",r[0]==0 and DB[A].strip()=="A one slite\nA two code" and "B two code" in DB["pageBBB"],r)
 new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); DB[A]="A one slite\nA two"; c,o=S("pull "+A); ok("9 both edited: not overwritten",c==1 and rd(A)=="A one\nA two code" and "slite" in o,o)
 com(); r=merge("f"); ok("9 uncombined never overwrites Slite",r[0]==1 and DB[A]=="A one slite\nA two" and "skipped" in r[2],r)
-g("checkout -qb f2"); c,o=S("pull "+A); ok("9 after skip: lost approved line is shown","-A two code" in o,o); pg(A,"A one slite\nA two code\n"); com(); r=merge("f2"); ok("9 after skip: recovered in one PR",r[0]==0 and DB[A].strip()=="A one slite\nA two code",r)
+g("checkout -qb f2"); c,o=S("pull "+A); ok("9 after skip: lost approved line is shown","- A two code" in o,o); pg(A,"A one slite\nA two code\n"); com(); r=merge("f2"); ok("9 after skip: recovered in one PR",r[0]==0 and DB[A].strip()=="A one slite\nA two code",r)
 new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); DB[A]="A one slite\nA two"; S("pull "+A); pg(A,"A one slite\nA two code\n"); c,o=S("combined "+A); ok("9 combined",c==0,o); com(); r=merge("f"); ok("9 combined publishes",r[0]==0 and "two code" in DB[A] and "slite" in DB[A],r)
 new(); g("checkout -qb f"); DB[A]="A one slite\nA two"; S("pull "+A); pg(A,"A one slite\nA two code\n"); com(); DB[A]="later edit"; r=merge("f"); ok("9 edited again after pull: skipped",r[0]==1 and DB[A]=="later edit",r)
 # stale record must not authorise
@@ -117,5 +118,36 @@ new(); g("checkout -qb f"); g("rm -q src/c.txt"); ok("hook: deleted code","c.txt
 # --- status, key, subfolder, worktree
 new(m); w("src/c.txt","9\n"); g("rm -rqf src/b"); w("src/zz.txt","1"); com(); DB[A]="edited"; del DB["pageBBB"]; c,o=S("status"); ok("status",c==0 and "pageAAA\tchanged in Slite\t0" in o and "CANNOT READ" in o and "pageCCC\tmatches\t1" in o and "no longer exists: src/b/" in o and "src/zz.txt" in o and "new-pay\tplanned" in o,o)
 e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("check "+A,env=e); ok("no key: plain message",c==1 and "ask your Slite admin" in o,o); w(".env","SLITE_API_KEY=fake\n"); g("worktree add -q ../wt"); os.chdir("../wt/src"); DB[A]="A one\nA two"; c,o=S("check "+A,env=e); ok("worktree + subfolder find key",c==0,o)
+# --- 1.2.1: formatting-only lines are hidden
+new(); pg(A,"| Key | What it does |\n| --- | --- |\n| 0 | Digit |\n\n1. one\n2. two\nA two  \n"); com(); g("push -q origin main"); g("fetch -q"); g("checkout -qb f"); pg(A,"|Key|What it does|\n|--|--|\n|0|Digit|\n|%|Percent|\n\n1. one\n1. two\nA two\nnew line\n")
+c,o=S("diff "+A); ok("diff hides formatting-only lines",c==0 and "+ |%|Percent|" in o and "+ new line" in o and "1. two" not in o and "|Key|" not in o and "4 more changed lines" in o,o)
+c,o=S("diff "+A+" --slite"); ok("diff against Slite","+ new line" in o and "- A one" in o,o)
+pg("new-xyz","# Hello\nworld\n"); c,o=S("diff new-xyz"); ok("diff shows a new page in full","New page" in o and "world" in o,o)
+com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description hides formatting-only lines","+ new line" in o and "|Key|" not in o and "New page" in o,o)
+# --- 1.2.3: review shows what changes in Slite; the PR description says when Slite edits are included
+new(); DB[A]="A one slite\nA two"; g("checkout -qb f"); S("pull "+A); pg(A,"A one slite\nA two code\n")
+c,o=S("diff "+A+" --slite"); ok("review shows only what changes in Slite","What merging changes in Slite" in o and "+ A two code" in o and "A one slite" not in o,o)
+com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("PR description notes Slite edits","already in Slite" in o and "+ A one slite" in o,o)
+new(); g("checkout -qb f"); pg(A,"A one\nA two code\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); c,o=S("describe --base HEAD^1 --head HEAD"); ok("no note without Slite edits","already in Slite" not in o,o)
+# --- 1.2.4: the PR description compares with Slite (case: page skipped, then republished)
+new(); g("checkout -qb f"); pg(A,"A one\nA two red\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); DB[A]="A one\nA two\ntest line"
+g("checkout -qb g"); S("pull "+A); pg(A,"A one\nA two red\ntest line\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m g")
+c,o=S("describe --base HEAD^1 --head HEAD"); ok("old description shows only the Slite line","+ test line" in o and "red" not in o,o)
+c,o=S("describe --base HEAD^1 --head HEAD --slite"); ok("description shows what changes in Slite","+ A two red" in o and "- A two" in o and "test line" not in o and "What merging changes in Slite" in o,o)
+e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("describe --base HEAD^1 --head HEAD --slite",env=e); ok("no key: falls back and says so",c==0 and "could not be read" in o and "+ test line" in o,o)
+new(); g("checkout -qb f"); pg(A,"".join(f"A line {i} with some more text\n" for i in range(6000))); com(); w("../b.md","Intro\n"); c,o=S("describe --base main --head HEAD --slite --body ../b.md"); b=open("../b.md").read()
+ok("describe --slite: stays under GitHub's size limit",c==0 and len(b)<=60000 and b.startswith("Intro") and "What merging changes in Slite" in b and "added: 6000" in b,(c,o,len(b)))
+# --- 1.2.5: plain reasons for failures; hook does not ask twice
+new(); g("checkout -qb f"); pg(A,"A new\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); att=os.path.abspath("../att2.md")
+c,o=S("publish --base HEAD^1 --head HEAD",env=dict(ENV,SLITE_API_KEY="wrong",SLITE_ATTENTION_OUT=att)); ok("wrong key: plain reason",c==1 and "the Slite key is wrong or expired (HTTP 401)" in open(att).read(),o)
+del DB["pageBBB"]; c,o=S("status"); ok("status: plain reason for unreadable page","CANNOT READ: the page is not shared" in o,o)
+new(); g("checkout -qb f"); w("src/c.txt","2\n"); ok("hook says not to ask twice","do not ask again" in hook())
+# --- 1.2.7: tell other open pull requests that change the same page
+new(); bindir=os.path.abspath("../bin"); os.makedirs(bindir); log=os.path.abspath("../gh.log")
+w(bindir+"/gh",'#!/bin/sh\ncase "$*" in\n*"pulls?base=main"*) printf "13\\n14\\n15\\n";;\n*pulls/13/files*) echo docs/slite/pages/pageAAA.md;;\n*pulls/14/files*) printf "docs/slite/pages/pageAAA.md\\nsrc/x\\n";;\n*pulls/15/files*) echo docs/slite/pages/pageBBB.md;;\n*) echo "$@" >> '+log+';;\nesac\n'); os.chmod(bindir+"/gh",0o755)
+w("docs/slite/knowledge-map.json",json.dumps({"pages":[{"id":"pageAAA","title":"UI page","paths":[]}]})); com("map")
+g("checkout -qb f"); pg(A,"A changed\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f")
+c,o=S("notify --head HEAD --pr 13 --branch main",env=dict(ENV,PATH=bindir+":"+ENV["PATH"])); t=open(log).read() if os.path.exists(log) else ""
+ok("notify: comments only on other PRs with the same page",c==0 and "issues/14/comments" in t and "issues/13/" not in t and "issues/15/" not in t and "UI page" in t and "update-docs" in t,(o,t))
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)
