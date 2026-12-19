@@ -1,8 +1,8 @@
 """Tests for slite_docs.py and the Stop hook, with a fake local Slite. Run: python3 tests/test_flow.py"""
-import json,os,subprocess,sys,threading,tempfile,shutil
+import json,os,re,subprocess,sys,threading,tempfile,shutil
 from http.server import *
 P=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); SCR=P+"/templates/.github/scripts/slite_docs.py"; HK=P+"/hooks/check-docs.py"
-DB={}; CH={}
+DB={}; CH={}; RENAME=False
 class H(BaseHTTPRequestHandler):
     def log_message(s,*a): pass
     def out(s,c,d):
@@ -16,7 +16,7 @@ class H(BaseHTTPRequestHandler):
     def do_PUT(s):
         i=s.path.split("/notes/")[1].split("?")[0]; d=s.body()
         if i not in DB: return s.out(403,{})
-        DB[i]=d["markdown"]; s.out(200,{})
+        DB[i]=re.sub(r"(/api/files/\w+)/[^)\s]*",r"\1/undefined",d["markdown"]) if RENAME else d["markdown"]; s.out(200,{})
     def do_POST(s):
         d=s.body(); i="real"+str(len(CH))+"xx"; CH[i]=d["title"]; DB[i]=d["markdown"]; s.out(200,{"id":i})
 class Srv(HTTPServer):
@@ -84,10 +84,24 @@ new(); g("checkout -qb f"); pg(A,"A new\n"); com("d1"); g("checkout -q main"); w
 new(); g("checkout -qb f"); pg(A,"A new\n"); com(); merge("f"); g("checkout -qb rv"); g("revert --no-edit -m 1 HEAD"); r=merge("rv"); ok("revert restores Slite",r[0]==0 and DB[A].strip()=="A one\nA two",r)
 new(); g("checkout -qb f"); os.unlink("docs/slite/pages/pageCCC.md"); com(); r=merge("f"); ok("removed page: told to archive",r[0]==0 and "archive" in r[2] and "pageCCC" in DB,r)
 new(); g("checkout -qb f"); pg(A,"A new\n"); com(); sv=dict(DB); DB.clear(); r=merge("f"); DB.update(sv); c,o=S("publish --base HEAD^1 --head HEAD"); ok("rerun after outage",r[0]==1 and c==0 and "new" in DB[A],(r,o))
+# --- Slite renames the file in an image link on save (keeps the ID): still published, and a later PR is not skipped
+IMG="![d](https://slite.com/api/files/abc123/pic.png)"
+new(); RENAME=True; g("checkout -qb f"); pg(A,f"A one\n{IMG}\nA two\n"); com(); r=merge("f"); ok("image renamed by Slite: published",r[0]==0 and "published" in r[1] and "/undefined" in DB[A],r)
+g("checkout -qb f2"); pg(A,f"A one\n{IMG}\nA two later\n"); com(); r=merge("f2"); ok("image renamed by Slite: next PR not skipped",r[0]==0 and "two later" in DB[A],r)
+RENAME=False; new(); g("checkout -qb f"); pg(A,"A new\n"); com(); sv=H.do_PUT
+def lossy(s):
+    i=s.path.split("/notes/")[1].split("?")[0]; s.body(); DB[i]="something else"; s.out(200,{})
+H.do_PUT=lossy; r=merge("f"); H.do_PUT=sv; ok("read-back differs: said plainly",r[0]==1 and "differs" in r[2] and "HTTP" not in r[2],r)
 # --- new page
 m=json.loads(json.dumps(MAPD)); new(); g("checkout -qb f"); m["pages"].append({"id":"new-hist","title":"Hist","paths":["src/h/"]}); w("docs/slite/knowledge-map.json",json.dumps(m)); pg("new-hist","hello\n"); com(); r=merge("f"); c,o=S("record-ids ../new.json"); ok("new page created, id recorded",r[0]==0 and c==0 and os.path.exists("docs/slite/pages/real0xx.md") and "real0xx" in open("docs/slite/knowledge-map.json").read(),(r,o))
 # --- setup PR + catch up
 new(); g("checkout -qb f"); DB["pageDDD"]="D one"; c,o=S("pull pageDDD"); ok("first download",c==0 and rd("pageDDD")=="D one",o); pg("pageDDD","D one\nD two\n"); com(); r=merge("f"); ok("setup and catch-up in one PR",r[0]==0 and "D two" in DB["pageDDD"],r)
+# --- describe (pull request description)
+new(); g("checkout -qb f"); DB["pageDDD"]="D one"; S("pull pageDDD"); pg(A,"A one\nA two new\n"); com(); c,o=S("describe --base main --head HEAD")
+ok("describe: changed page shows its diff, a downloaded copy is only listed",c==0 and "+ A two new" in o and "- A two" in o and "- pageDDD" in o and "+ D one" not in o,o)
+pg("pageBBB","".join(f"B line {i} with some more text\n" for i in range(6000))); com(); w("../b.md","Intro\n"); c,o=S("describe --base main --head HEAD --body ../b.md"); b=open("../b.md").read()
+ok("describe: stays under GitHub's size limit",c==0 and len(b)<=60000 and b.startswith("Intro") and "+ A two new" in b and "Lines removed: 2, added: 6000" in b,(c,o,len(b)))
+c,o=S("describe --base main --head HEAD --body ../b.md"); ok("describe: second run replaces the section",c==0 and open("../b.md").read()==b,o)
 # --- main newer
 new(); g("checkout -qb f"); pg(A,"A one\nA two f\n"); com(); g("checkout -qb g main"); pg(A,"A one g\nA two\n"); com(); merge("g"); g("checkout -q f"); c,o=S("check "+A); ok("10 check: main is newer",c==1 and "bring it into" in o,o)
 # --- hook
@@ -121,6 +135,8 @@ g("checkout -qb g"); S("pull "+A); pg(A,"A one\nA two red\ntest line\n"); com();
 c,o=S("describe --base HEAD^1 --head HEAD"); ok("old description shows only the Slite line","+ test line" in o and "red" not in o,o)
 c,o=S("describe --base HEAD^1 --head HEAD --slite"); ok("description shows what changes in Slite","+ A two red" in o and "- A two" in o and "test line" not in o and "What merging changes in Slite" in o,o)
 e={k:v for k,v in ENV.items() if k!="SLITE_API_KEY"}; c,o=S("describe --base HEAD^1 --head HEAD --slite",env=e); ok("no key: falls back and says so",c==0 and "could not be read" in o and "+ test line" in o,o)
+new(); g("checkout -qb f"); pg(A,"".join(f"A line {i} with some more text\n" for i in range(6000))); com(); w("../b.md","Intro\n"); c,o=S("describe --base main --head HEAD --slite --body ../b.md"); b=open("../b.md").read()
+ok("describe --slite: stays under GitHub's size limit",c==0 and len(b)<=60000 and b.startswith("Intro") and "What merging changes in Slite" in b and "added: 6000" in b,(c,o,len(b)))
 # --- 1.2.5: plain reasons for failures; hook does not ask twice
 new(); g("checkout -qb f"); pg(A,"A new\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f"); att=os.path.abspath("../att2.md")
 c,o=S("publish --base HEAD^1 --head HEAD",env=dict(ENV,SLITE_API_KEY="wrong",SLITE_ATTENTION_OUT=att)); ok("wrong key: plain reason",c==1 and "the Slite key is wrong or expired (HTTP 401)" in open(att).read(),o)
@@ -128,10 +144,10 @@ del DB["pageBBB"]; c,o=S("status"); ok("status: plain reason for unreadable page
 new(); g("checkout -qb f"); w("src/c.txt","2\n"); ok("hook says not to ask twice","do not ask again" in hook())
 # --- 1.2.7: tell other open pull requests that change the same page
 new(); bindir=os.path.abspath("../bin"); os.makedirs(bindir); log=os.path.abspath("../gh.log")
-w(bindir+"/gh",'#!/bin/sh\nif [ "$2" = "list" ]; then echo \'[{"number":13,"files":[{"path":"docs/slite/pages/pageAAA.md"}]},{"number":14,"files":[{"path":"docs/slite/pages/pageAAA.md"},{"path":"src/x"}]},{"number":15,"files":[{"path":"docs/slite/pages/pageBBB.md"}]}]\'; else echo "$@" >> '+log+'; fi\n'); os.chmod(bindir+"/gh",0o755)
+w(bindir+"/gh",'#!/bin/sh\ncase "$*" in\n*"pulls?base=main"*) printf "13\\n14\\n15\\n";;\n*pulls/13/files*) echo docs/slite/pages/pageAAA.md;;\n*pulls/14/files*) printf "docs/slite/pages/pageAAA.md\\nsrc/x\\n";;\n*pulls/15/files*) echo docs/slite/pages/pageBBB.md;;\n*) echo "$@" >> '+log+';;\nesac\n'); os.chmod(bindir+"/gh",0o755)
 w("docs/slite/knowledge-map.json",json.dumps({"pages":[{"id":"pageAAA","title":"UI page","paths":[]}]})); com("map")
 g("checkout -qb f"); pg(A,"A changed\n"); com(); g("checkout -q main"); g("merge -q --no-ff -m m f")
 c,o=S("notify --head HEAD --pr 13 --branch main",env=dict(ENV,PATH=bindir+":"+ENV["PATH"])); t=open(log).read() if os.path.exists(log) else ""
-ok("notify: comments only on other PRs with the same page",c==0 and "comment 14" in t and "comment 13" not in t and "comment 15" not in t and "UI page" in t and "update-docs" in t,(o,t))
+ok("notify: comments only on other PRs with the same page",c==0 and "issues/14/comments" in t and "issues/13/" not in t and "issues/15/" not in t and "UI page" in t and "update-docs" in t,(o,t))
 os.chdir("/"); shutil.rmtree(T); print("\nFAILED:",bad)
 sys.exit(1 if bad else 0)

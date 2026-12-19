@@ -16,7 +16,7 @@ In the knowledge map, a page can also have `"later": true` (planned, not written
 
 **New teammate?** You need:
 
-- access to this repository, and read access to `sunkaramahesh09/slite-docs-flow` (the plugin);
+- access to this repository, and read access to `Synkrato-lokesh/slite-docs-flow` (the plugin);
 - the plugin: in this folder run `claude plugin install slite-docs-flow@slite-docs-flow --scope project`,
   then restart Claude Code. Its commands start with `/slite-docs-flow:`, for example
   `/slite-docs-flow:update-docs`;

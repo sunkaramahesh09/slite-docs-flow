@@ -132,7 +132,7 @@ Add this section to `CLAUDE.md` (create the file if missing; keep everything els
       are not among your available commands or skills in this session, the plugin is not installed on
       this computer. Say so once, in your first reply, in plain words: run
       `claude plugin install slite-docs-flow@slite-docs-flow --scope project` in this folder, then restart
-      Claude Code; it needs read access to the GitHub repository `sunkaramahesh09/slite-docs-flow`.
+      Claude Code; it needs read access to the GitHub repository `Synkrato-lokesh/slite-docs-flow`.
     - When you finish a code change, suggest running `/update-docs` before any pull request is raised.
     - Before raising any pull request that changes code, follow the `/update-docs` command:
       the doc changes must be shown and confirmed, and the work context confirmed, in this
@@ -155,7 +155,7 @@ there), so every teammate who opens the repository in Claude Code is offered the
 
     {
       "extraKnownMarketplaces": {
-        "slite-docs-flow": { "source": { "source": "github", "repo": "sunkaramahesh09/slite-docs-flow" } }
+        "slite-docs-flow": { "source": { "source": "github", "repo": "Synkrato-lokesh/slite-docs-flow" } }
       },
       "enabledPlugins": { "slite-docs-flow@slite-docs-flow": true }
     }
